@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -37,7 +37,7 @@ async def dispatcher_invoke_at(
     at = at.astimezone(UTC)
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatch = await service.invoke_at(agent_id, prompt, at)
+    dispatch = await service.invoke(agent_id, prompt, at, DispatcherService.ONE_SHOT)
     return PromptTemplate.from_template(_RESPONSE_TMPL).format(
         title="Dispatcher invoke_at", description="The registered dispatch.", response=str(dispatch)
     )
@@ -57,11 +57,15 @@ async def dispatcher_invoke_delay(
     interval_value に 0 以下を指定すると単発発信になる。既定値のまま呼べば
     「10秒後に単発発信」（即時発信相当）になる。
     """
+    at = datetime.now(UTC) + timedelta(seconds=delay_value * delay_unit.seconds)
+    interval_seconds = (
+        DispatcherService.ONE_SHOT
+        if interval_value <= 0
+        else interval_value * interval_unit.seconds
+    )
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatch = await service.invoke_delay(
-        agent_id, prompt, delay_value, delay_unit, interval_value, interval_unit
-    )
+    dispatch = await service.invoke(agent_id, prompt, at, interval_seconds)
     return PromptTemplate.from_template(_RESPONSE_TMPL).format(
         title="Dispatcher invoke_delay",
         description="The registered dispatch.",

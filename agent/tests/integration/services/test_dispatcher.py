@@ -3,29 +3,31 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from assistant_agent.entities import base
-from assistant_agent.services.dispatcher import Dispatch, DispatcherService, IntervalUnit
+from assistant_agent.services.dispatcher import Dispatch, DispatcherService
 from assistant_agent.store import PostgresStoreConnector
 
 
 class TestDispatcherService:
     @pytest.mark.integration
-    async def test_invoke_at_01(
+    async def test_invoke_01(
         self, pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
     ):
-        """invoke_at() で登録した予定が指定日時の前後で pop_dispatch() の対象になることを確認.
+        """invoke() で登録した予定が指定日時の前後で pop_dispatch() の対象になることを確認.
 
         観点1: 指定日時より前の pop_dispatch() には含まれず、指定日時以降の pop_dispatch() には
           含まれ、登録した Dispatch が返ること
+        観点2: interval_seconds に ONE_SHOT を指定した場合は単発予定として登録されること
+        観点3: interval_seconds に正の値を指定すると、pop_dispatch() 後も削除されず繰り返し予定
+          として残ること
         """
         # 試験準備
-        service = DispatcherService(
-            dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
-        )
+        engine = pg_conn.get_engine()
+        service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
         now = datetime.now(UTC)
         at = now + timedelta(seconds=10)
 
         # 試験実施
-        dispatch = await service.invoke_at("agent-a", "test", at)
+        dispatch = await service.invoke("agent-a", "test", at, DispatcherService.ONE_SHOT)
 
         # 結果検証
         # 観点1
@@ -34,59 +36,20 @@ class TestDispatcherService:
         due = await service.pop_dispatch(now + timedelta(seconds=11), ["agent-a"])
         assert len(due) == 1
         assert due[0].dispatch_id == dispatch.dispatch_id
-
-    @pytest.mark.integration
-    async def test_invoke_delay_01(
-        self, pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
-    ):
-        """invoke_delay() の開始オフセット・単位換算・単発判定・既定値を確認.
-
-        観点1: 開始オフセット経過前の pop_dispatch() には含まれず、経過後の pop_dispatch() には
-          含まれること
-        観点2: IntervalUnit.MINUTES 等の単位指定が value * unit.seconds 秒として換算されること
-        観点3: interval_value に 0 以下を指定すると単発予定になり、pop_dispatch() 後に削除される
-          こと
-        観点4: 引数を省略した場合、既定値により10秒後に単発発火する予定として登録されること
-        """
-        # 試験準備
-        engine = pg_conn.get_engine()
-        service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
-        now = datetime.now(UTC)
-
-        # 試験実施・結果検証
-        # 観点1
-        dispatch = await service.invoke_delay(
-            "agent-a", "test", delay_value=5, delay_unit=IntervalUnit.SECONDS
-        )
-        assert await service.pop_dispatch(now + timedelta(seconds=1), ["agent-a"]) == []
-        due = await service.pop_dispatch(now + timedelta(seconds=6), ["agent-a"])
-        assert len(due) == 1
-        assert due[0].dispatch_id == dispatch.dispatch_id
-
         # 観点2
+        assert dispatch.interval_seconds == DispatcherService.ONE_SHOT
+
+        # 試験準備
         service2 = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
-        await service2.invoke_delay(
-            "agent-a", "test", delay_value=1, delay_unit=IntervalUnit.MINUTES
-        )
-        assert await service2.pop_dispatch(now + timedelta(seconds=30), ["agent-a"]) == []
-        assert (
-            len(await service2.pop_dispatch(now + timedelta(minutes=1, seconds=1), ["agent-a"]))
-            == 1
-        )
 
+        # 試験実施
+        repeat_dispatch = await service2.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
+
+        # 結果検証
         # 観点3
-        service3 = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
-        await service3.invoke_delay("agent-a", "test", delay_value=1, interval_value=-1)
-        await service3.invoke_delay("agent-a", "test", delay_value=1, interval_value=0)
-        due3 = await service3.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
-        assert len(due3) == 2
-        assert await service3.pop_dispatch(now + timedelta(seconds=3), ["agent-a"]) == []
-
-        # 観点4
-        service4 = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
-        await service4.invoke_delay("agent-a", "test")
-        assert await service4.pop_dispatch(now + timedelta(seconds=5), ["agent-a"]) == []
-        assert len(await service4.pop_dispatch(now + timedelta(seconds=11), ["agent-a"])) == 1
+        await service2.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
+        remaining = await service2.list_dispatch("agent-a")
+        assert remaining[0].dispatch_id == repeat_dispatch.dispatch_id
 
     @pytest.mark.integration
     async def test_cancel_dispatch_01(
@@ -104,7 +67,9 @@ class TestDispatcherService:
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
         now = datetime.now(UTC)
-        dispatch = await service.invoke_delay("agent-a", "test", delay_value=1)
+        dispatch = await service.invoke(
+            "agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT
+        )
 
         # 試験実施・結果検証
         # 観点1
@@ -136,7 +101,12 @@ class TestDispatcherService:
         service = DispatcherService(
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
-        dispatch = await service.invoke_delay("agent-a", "test")
+        dispatch = await service.invoke(
+            "agent-a",
+            "test",
+            datetime.now(UTC) + timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
+        )
 
         # 試験実施・結果検証
         # 観点1
@@ -162,7 +132,12 @@ class TestDispatcherService:
         service = DispatcherService(
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
-        dispatch = await service.invoke_delay("agent-a", "test")
+        dispatch = await service.invoke(
+            "agent-a",
+            "test",
+            datetime.now(UTC) + timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
+        )
 
         # 試験実施・結果検証
         # 観点1
@@ -185,8 +160,19 @@ class TestDispatcherService:
         service = DispatcherService(
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
-        dispatch_a = await service.invoke_delay("agent-a", "test-a")
-        dispatch_b = await service.invoke_delay("agent-b", "test-b")
+        now = datetime.now(UTC)
+        dispatch_a = await service.invoke(
+            "agent-a",
+            "test-a",
+            now + timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
+        )
+        dispatch_b = await service.invoke(
+            "agent-b",
+            "test-b",
+            now + timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
+        )
 
         # 試験実施
         listed_a = await service.list_dispatch("agent-a")
@@ -213,10 +199,10 @@ class TestDispatcherService:
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
         now = datetime.now(UTC)
-        await service.invoke_delay("agent-a", "test", delay_value=1, interval_value=-1)
-        repeat_dispatch = await service.invoke_delay(
-            "agent-a", "test", delay_value=1, interval_value=5, interval_unit=IntervalUnit.SECONDS
+        await service.invoke(
+            "agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT
         )
+        repeat_dispatch = await service.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
         fire_at = now + timedelta(seconds=2)
 
         # 試験実施
@@ -253,9 +239,7 @@ class TestDispatcherService:
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
         now = datetime.now(UTC)
-        await service.invoke_delay(
-            "agent-a", "test", delay_value=1, interval_value=2, interval_unit=IntervalUnit.SECONDS
-        )
+        await service.invoke("agent-a", "test", now + timedelta(seconds=1), 2)
         first_fire_at = now + timedelta(seconds=1)
 
         # 試験実施
@@ -284,8 +268,18 @@ class TestDispatcherService:
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
         now = datetime.now(UTC)
-        dispatch_a = await service.invoke_delay("agent-a", "test-a", delay_value=1)
-        dispatch_b = await service.invoke_delay("agent-b", "test-b", delay_value=1)
+        dispatch_a = await service.invoke(
+            "agent-a",
+            "test-a",
+            now + timedelta(seconds=1),
+            DispatcherService.ONE_SHOT,
+        )
+        dispatch_b = await service.invoke(
+            "agent-b",
+            "test-b",
+            now + timedelta(seconds=1),
+            DispatcherService.ONE_SHOT,
+        )
 
         # 試験実施
         due = await service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
@@ -312,15 +306,19 @@ class TestDispatcherService:
             dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine()
         )
         now = datetime.now(UTC)
-        stale_dispatch = await service.invoke_at("agent-a", "stale", now - timedelta(seconds=10))
-        future_dispatch = await service.invoke_at("agent-a", "future", now + timedelta(seconds=600))
-        repeat_dispatch = await service.invoke_delay(
+        stale_dispatch = await service.invoke(
             "agent-a",
-            "repeat",
-            delay_value=-10,
-            interval_value=5,
-            interval_unit=IntervalUnit.SECONDS,
+            "stale",
+            now - timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
         )
+        future_dispatch = await service.invoke(
+            "agent-a",
+            "future",
+            now + timedelta(seconds=600),
+            DispatcherService.ONE_SHOT,
+        )
+        repeat_dispatch = await service.invoke("agent-a", "repeat", now - timedelta(seconds=10), 5)
 
         # 試験実施
         await service.setup()
@@ -347,8 +345,18 @@ class TestDispatcherService:
         engine = pg_conn.get_engine()
         service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
         now = datetime.now(UTC)
-        at_dispatch = await service.invoke_at("agent-a", "test-at", now + timedelta(seconds=10))
-        delay_dispatch = await service.invoke_delay("agent-a", "test-delay", delay_value=1)
+        at_dispatch = await service.invoke(
+            "agent-a",
+            "test-at",
+            now + timedelta(seconds=10),
+            DispatcherService.ONE_SHOT,
+        )
+        delay_dispatch = await service.invoke(
+            "agent-a",
+            "test-delay",
+            now + timedelta(seconds=1),
+            DispatcherService.ONE_SHOT,
+        )
 
         # 試験実施
         restarted_service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)

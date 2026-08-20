@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Self
 from zoneinfo import ZoneInfo
@@ -21,7 +21,7 @@ from assistant_agent.utils.context import ContextRegistry
 _DISPATCHER_MESSAGE_TMPL = """\
 # Dispatcher Channel
 ## Guideline
-予約イベントが発火しました。行動後、以下の形式で出力してください。
+イベントを受信しました。行動後、以下の形式で出力してください。
 
 ```
 # Activity Log
@@ -123,29 +123,23 @@ class DispatcherService:
             )
             await session.commit()
 
-    async def invoke_at(self, agent_id: str, prompt: str, at: datetime) -> Dispatch:
-        """指定した次回発火時刻（at）で単発予定を登録し、登録した Dispatch を返す."""
-        return await self._register(agent_id, prompt, at, self.ONE_SHOT)
-
-    async def invoke_delay(
-        self,
-        agent_id: str,
-        prompt: str,
-        delay_value: int = 10,
-        delay_unit: IntervalUnit = IntervalUnit.SECONDS,
-        interval_value: int = 0,
-        interval_unit: IntervalUnit = IntervalUnit.MINUTES,
+    async def invoke(
+        self, agent_id: str, prompt: str, at: datetime, interval_seconds: int
     ) -> Dispatch:
-        """開始オフセット経過後に発火する予定を登録し、登録した Dispatch を返す.
-
-        interval_value が 0 以下の場合は単発予定として登録する。既定値のまま呼ぶと
-        「10秒後に単発発火」（即時発信相当）になる。
-        """
-        at = datetime.now(UTC) + timedelta(seconds=delay_value * delay_unit.seconds)
-        interval_seconds = (
-            self.ONE_SHOT if interval_value <= 0 else interval_value * interval_unit.seconds
-        )
-        return await self._register(agent_id, prompt, at, interval_seconds)
+        """指定した次回発火時刻（at）で予定を登録し、登録した Dispatch を返す."""
+        dispatch_id = str(uuid.uuid7())
+        async with AsyncSession(self._engine) as session:
+            session.add(
+                self._entity(
+                    dispatch_id=dispatch_id,
+                    agent_id=agent_id,
+                    prompt=prompt,
+                    interval_seconds=interval_seconds,
+                    run_at=at,
+                )
+            )
+            await session.commit()
+        return Dispatch(dispatch_id, agent_id, prompt, interval_seconds, at)
 
     async def cancel_dispatch(self, agent_id: str, dispatch_id: str) -> bool:
         """dispatch_id を指定して予定を解除する.
@@ -227,23 +221,6 @@ class DispatcherService:
             )
             await session.commit()
             return due
-
-    async def _register(
-        self, agent_id: str, prompt: str, at: datetime, interval_seconds: int
-    ) -> Dispatch:
-        dispatch_id = str(uuid.uuid7())
-        async with AsyncSession(self._engine) as session:
-            session.add(
-                self._entity(
-                    dispatch_id=dispatch_id,
-                    agent_id=agent_id,
-                    prompt=prompt,
-                    interval_seconds=interval_seconds,
-                    run_at=at,
-                )
-            )
-            await session.commit()
-        return Dispatch(dispatch_id, agent_id, prompt, interval_seconds, at)
 
     @staticmethod
     def _to_dispatch(row: base.DispatchFields) -> Dispatch:

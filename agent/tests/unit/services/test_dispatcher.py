@@ -55,7 +55,7 @@ class TestDispatcherChannel:
     async def test_emit_01(self):
         """単発予定登録後、start() で emit() されることを確認.
 
-        観点1: 単発予定（invoke_at() 等）を登録した DispatcherService を渡して start() すると、
+        観点1: 単発予定（invoke() 等）を登録した DispatcherService を渡して start() すると、
           登録した prompt を content に持つ AgentInvocation が emit() されること
         観点2: emit される AgentInvocation の context["request_id"] が空でない文字列であること
         観点3: emit される AgentInvocation の context["agent_id"] が登録した Dispatch.agent_id と

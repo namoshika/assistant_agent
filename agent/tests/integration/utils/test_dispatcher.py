@@ -31,11 +31,15 @@ class TestDispatcherMaintenance:
         now = datetime.now(UTC)
 
         # 試験準備: agent-a に単発・繰り返し予約、agent-b に別予約を登録
-        once = await service.invoke_at("agent-a", "once prompt", now + timedelta(hours=1))
-        recurring = await service.invoke_delay(
-            "agent-a", "recurring prompt", delay_value=1, interval_value=3600
+        once = await service.invoke(
+            "agent-a", "once prompt", now + timedelta(hours=1), DispatcherService.ONE_SHOT
         )
-        other_agent = await service.invoke_at("agent-b", "other", now + timedelta(hours=1))
+        recurring = await service.invoke(
+            "agent-a", "recurring prompt", now + timedelta(seconds=1), 3600
+        )
+        other_agent = await service.invoke(
+            "agent-b", "other", now + timedelta(hours=1), DispatcherService.ONE_SHOT
+        )
 
         # 試験実施: agent-a を dump し、そのままの内容で load（観点3のラウンドトリップ）
         dumped_paths = await maintenance.dump("agent-a")

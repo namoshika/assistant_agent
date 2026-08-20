@@ -16,12 +16,12 @@ from assistant_agent.tools.dispatcher import DispatcherContext
 async def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_invoke_at を呼び出せるか確認.
 
-    観点1: LLM が content・at を含む tool call を生成し invoke_at が呼ばれる
-    観点2: invoke_at の戻り値（Dispatch）の文字列表現が ToolMessage.content に含まれる
+    観点1: LLM が content・at を含む tool call を生成し invoke が呼ばれる
+    観点2: invoke の戻り値（Dispatch）の文字列表現が ToolMessage.content に含まれる
     """
     # 試験準備
     m_service = MagicMock(spec=DispatcherService)
-    m_service.invoke_at.return_value = Dispatch(
+    m_service.invoke.return_value = Dispatch(
         dispatch_id="dispatch-1",
         agent_id="test-agent",
         prompt="おはよう",
@@ -42,7 +42,7 @@ async def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
 
     # 結果検証
     # 観点1
-    m_service.invoke_at.assert_called_once()
+    m_service.invoke.assert_called_once()
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "dispatch-1" in tool_msg.content
@@ -52,12 +52,12 @@ async def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
 async def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_invoke_delay を呼び出せるか確認.
 
-    観点1: LLM が content を含む tool call を生成し invoke_delay が呼ばれる
-    観点2: invoke_delay の戻り値（Dispatch）の文字列表現が ToolMessage.content に含まれる
+    観点1: LLM が content を含む tool call を生成し invoke が呼ばれる
+    観点2: invoke の戻り値（Dispatch）の文字列表現が ToolMessage.content に含まれる
     """
     # 試験準備
     m_service = MagicMock(spec=DispatcherService)
-    m_service.invoke_delay.return_value = Dispatch(
+    m_service.invoke.return_value = Dispatch(
         dispatch_id="dispatch-2",
         agent_id="test-agent",
         prompt="こんにちは",
@@ -78,7 +78,7 @@ async def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
 
     # 結果検証
     # 観点1
-    m_service.invoke_delay.assert_called_once()
+    m_service.invoke.assert_called_once()
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "dispatch-2" in tool_msg.content

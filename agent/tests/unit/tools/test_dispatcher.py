@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 from langchain.agents import create_agent
@@ -6,7 +6,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 import assistant_agent.tools.dispatcher as tools
-from assistant_agent.services.dispatcher import Dispatch, DispatcherService, IntervalUnit
+from assistant_agent.services.dispatcher import Dispatch, DispatcherService
 
 
 class _FakeChatModel(GenericFakeChatModel):
@@ -17,17 +17,17 @@ class _FakeChatModel(GenericFakeChatModel):
 
 
 async def test_dispatcher_invoke_at_01():
-    """ツール dispatcher_invoke_at が DispatcherService.invoke_at() を正しい引数で呼ぶことを確認.
+    """ツール dispatcher_invoke_at が DispatcherService.invoke() を正しい引数で呼ぶことを確認.
 
-    観点1（R017）: agent_id、content、datetime を含む形で invoke_at() が呼ばれること
-    観点2（R017）: invoke_at() の戻り値（Dispatch）の文字列表現が LLM への ToolMessage に含まれること
-    観点3: naive datetime を渡した場合、JST とみなして UTC に変換した状態で invoke_at() が呼ばれること
-    """  # noqa: E501
+    観点1: agent_id、content、datetime を含む形で単発予定として invoke() が呼ばれること
+    観点2: invoke() の戻り値（Dispatch）の文字列表現が LLM への ToolMessage に含まれること
+    観点3: naive datetime を渡した場合、JST とみなして UTC に変換した状態で invoke() が呼ばれること
+    """
     # 試験準備
     m_service = AsyncMock(spec=DispatcherService)
     at_jst_naive = datetime(2026, 7, 30, 9, 0, 0, tzinfo=UTC).replace(tzinfo=None)
     expected_at_utc = datetime(2026, 7, 30, 0, 0, 0, tzinfo=UTC)
-    m_service.invoke_at.return_value = Dispatch(
+    m_service.invoke.return_value = Dispatch(
         dispatch_id="dispatch-1",
         agent_id="test-agent",
         prompt="おはよう",
@@ -56,10 +56,11 @@ async def test_dispatcher_invoke_at_01():
 
     # 結果検証
     # 観点1
-    m_service.invoke_at.assert_called_once()
-    agent_id, prompt, called_at = m_service.invoke_at.call_args[0]
+    m_service.invoke.assert_called_once()
+    agent_id, prompt, called_at, interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
     assert prompt == "おはよう"
+    assert interval_seconds == DispatcherService.ONE_SHOT
     # 観点2
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
@@ -70,7 +71,7 @@ async def test_dispatcher_invoke_at_01():
 async def test_dispatcher_invoke_at_02():
     """不正な日時文字列を渡した場合、Pydantic の検証で弾かれることを確認.
 
-    観点1（R017）: DispatcherService.invoke_at() が呼ばれず、ToolMessage がエラー内容を
+    観点1（R017）: DispatcherService.invoke() が呼ばれず、ToolMessage がエラー内容を
       含んで返ること
     """
     # 試験準備
@@ -97,23 +98,24 @@ async def test_dispatcher_invoke_at_02():
 
     # 結果検証
     # 観点1
-    m_service.invoke_at.assert_not_called()
+    m_service.invoke.assert_not_called()
     tool_message = result["messages"][2]
     assert tool_message.status == "error"
 
 
 async def test_dispatcher_invoke_delay_01():
-    """ツール dispatcher_invoke_delay が DispatcherService.invoke_delay() を正しく呼ぶことを確認.
+    """ツール dispatcher_invoke_delay が DispatcherService.invoke() を正しく呼ぶことを確認.
 
-    観点1（R017）: agent_id、content、delay_value、delay_unit、interval_value、interval_unit を
-      含む形で dispatcher_invoke_delay() が呼ばれ、invoke_delay() の戻り値（Dispatch）の
-      文字列表現が LLM への ToolMessage に含まれること
-    観点2（R017）: 引数を省略した場合は既定値（delay_value=10, delay_unit=SECONDS,
-      interval_value=0, interval_unit=MINUTES）が渡ること
+    観点1: agent_id、content とともに、delay_value, delay_unit から換算した at、
+      interval_value, interval_unit から換算した interval_seconds を伴って invoke() が
+      呼ばれ、戻り値（Dispatch）の文字列表現が LLM への ToolMessage に含まれること
+    観点2: 引数を省略した場合は既定値（delay_value=10, delay_unit=SECONDS,
+      interval_value=0, interval_unit=MINUTES）相当の at, interval_seconds（ONE_SHOT）で
+      呼ばれること
     """
     # 試験準備
     m_service = AsyncMock(spec=DispatcherService)
-    m_service.invoke_delay.return_value = Dispatch(
+    m_service.invoke.return_value = Dispatch(
         dispatch_id="dispatch-1",
         agent_id="test-agent",
         prompt="こんにちは",
@@ -138,6 +140,7 @@ async def test_dispatcher_invoke_delay_01():
         ],
     )
     agent = _make_agent(ai_msg, tools.dispatcher_invoke_delay)
+    before_call = datetime.now(UTC)
 
     # 試験実施
     result = await agent.ainvoke(
@@ -148,18 +151,17 @@ async def test_dispatcher_invoke_delay_01():
 
     # 結果検証
     # 観点1
-    m_service.invoke_delay.assert_called_once()
-    agent_id, _, delay_value, delay_unit, interval_value, interval_unit = (
-        m_service.invoke_delay.call_args[0]
-    )
+    m_service.invoke.assert_called_once()
+    agent_id, prompt, called_at, called_interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
-    assert (delay_value, delay_unit) == (5, IntervalUnit.MINUTES)
-    assert (interval_value, interval_unit) == (10, IntervalUnit.SECONDS)
+    assert prompt == "こんにちは"
+    assert abs((called_at - (before_call + timedelta(minutes=5))).total_seconds()) < 5
+    assert called_interval_seconds == 10
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
 
     # 試験準備: 引数省略
-    m_service.invoke_delay.reset_mock()
+    m_service.invoke.reset_mock()
     ai_msg_default = AIMessage(
         content="",
         tool_calls=[
@@ -172,6 +174,7 @@ async def test_dispatcher_invoke_delay_01():
         ],
     )
     agent_default = _make_agent(ai_msg_default, tools.dispatcher_invoke_delay)
+    before_default_call = datetime.now(UTC)
 
     # 試験実施
     result_default = await agent_default.ainvoke(
@@ -182,11 +185,11 @@ async def test_dispatcher_invoke_delay_01():
 
     # 結果検証
     # 観点2
-    _, _, delay_value, delay_unit, interval_value, interval_unit = m_service.invoke_delay.call_args[
-        0
-    ]
-    assert (delay_value, delay_unit) == (10, IntervalUnit.SECONDS)
-    assert (interval_value, interval_unit) == (0, IntervalUnit.MINUTES)
+    _, _, called_at_default, called_interval_seconds_default = m_service.invoke.call_args[0]
+    assert (
+        abs((called_at_default - (before_default_call + timedelta(seconds=10))).total_seconds()) < 5
+    )
+    assert called_interval_seconds_default == DispatcherService.ONE_SHOT
     tool_message_default = result_default["messages"][2]
     assert "dispatch-1" in tool_message_default.content
 
