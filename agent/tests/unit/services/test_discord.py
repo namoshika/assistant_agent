@@ -72,105 +72,168 @@ class TestDiscordService:
             await service.get_messages(111)
 
     async def test_send_message_01(self, mocker: MockerFixture):
-        """send_message() がメンションなしで channel.send() を呼ぶことを確認.
+        """send_message() がメンションなしで channel.send() を呼び、戻り値を返すことを確認.
 
-        観点1（R003）: channel.send(content) がメンションなしで呼ばれること
-        観点2（R003）: suppress_embeds を省略した場合、False として channel.send() に渡ること
-        観点3（R003）: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
+        観点1: channel.send(content) がメンションなしで呼ばれること
+        観点2: channel.send() の戻り値が DiscordIncomingMessage 化されて返ること
+        観点3: suppress_embeds を省略した場合、False として channel.send() に渡ること
+        観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
+        bot_user = MagicMock(spec=discord.ClientUser, id=999)
+        client.user = bot_user
         service = DiscordService(token="dummy-token")
+        raw_message = MagicMock(spec=discord.Message)
+        raw_message.guild = MagicMock(id=111)
+        raw_message.channel = MagicMock(id=333)
+        raw_message.id = 444
+        raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
+        raw_message.content = "hello"
+        raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
         channel = MagicMock(spec=discord.TextChannel)
-        channel.send = AsyncMock()
+        channel.send = AsyncMock(return_value=raw_message)
         client.get_channel.return_value = channel
 
         # 試験実施
-        await service.send_message(111, "hello")
+        result = await service.send_message(111, "hello")
 
         # 結果検証
-        # 観点1・観点2
+        # 観点1・観点3
         channel.send.assert_called_once_with("hello", suppress_embeds=False)
+        # 観点2
+        assert result == DiscordIncomingMessage(
+            guild_id=111,
+            channel_id=333,
+            message_id=444,
+            author_id=222,
+            author_name="Other User",
+            is_owned=False,
+            created_at="2026-08-01T21:34:56+09:00",
+            content="hello",
+        )
 
         # 試験実施
         channel.send.reset_mock()
         await service.send_message(111, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点3
+        # 観点4
         channel.send.assert_called_once_with("hello", suppress_embeds=True)
 
     async def test_mention_user_01(self, mocker: MockerFixture):
-        """mention_user() がメンション形式の文字列を送信することを確認.
+        """mention_user() がメンション形式の文字列を送信し、戻り値を返すことを確認.
 
-        観点1（R004）: channel.send() の引数に <@user_id> を含むメンション形式の文字列が渡ること
-        観点2（R004）: suppress_embeds を省略した場合、False として channel.send() に渡ること
-        観点3（R004）: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
+        観点1: channel.send() の引数に <@user_id> を含むメンション形式の文字列が渡ること
+        観点2: channel.send() の戻り値が DiscordIncomingMessage 化されて返ること
+        観点3: suppress_embeds を省略した場合、False として channel.send() に渡ること
+        観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
+        bot_user = MagicMock(spec=discord.ClientUser, id=999)
+        client.user = bot_user
         service = DiscordService(token="dummy-token")
+        raw_message = MagicMock(spec=discord.Message)
+        raw_message.guild = MagicMock(id=111)
+        raw_message.channel = MagicMock(id=333)
+        raw_message.id = 444
+        raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
+        raw_message.content = "hello"
+        raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
         channel = MagicMock(spec=discord.TextChannel)
-        channel.send = AsyncMock()
+        channel.send = AsyncMock(return_value=raw_message)
         client.get_channel.return_value = channel
 
         # 試験実施
-        await service.mention_user(111, 222, "hello")
+        result = await service.mention_user(111, 222, "hello")
 
         # 結果検証
-        # 観点1・観点2
+        # 観点1・観点3
         channel.send.assert_called_once_with("<@222> hello", suppress_embeds=False)
+        # 観点2
+        assert result == DiscordIncomingMessage(
+            guild_id=111,
+            channel_id=333,
+            message_id=444,
+            author_id=222,
+            author_name="Other User",
+            is_owned=False,
+            created_at="2026-08-01T21:34:56+09:00",
+            content="hello",
+        )
 
         # 試験実施
         channel.send.reset_mock()
         await service.mention_user(111, 222, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点3
+        # 観点4
         channel.send.assert_called_once_with("<@222> hello", suppress_embeds=True)
 
     async def test_reply_message_01(self, mocker: MockerFixture):
-        """reply_message() が指定メッセージへ reply() することを確認.
+        """reply_message() が指定メッセージへ reply() し、戻り値を返すことを確認.
 
-        観点1（R005）: channel.fetch_message() で取得したメッセージの reply() が呼ばれること
-        観点2（R005）: suppress_embeds を省略した場合、False として message.reply() に渡ること
-        観点3（R005）: suppress_embeds=True を指定すると、そのまま message.reply() に渡ること
+        観点1: channel.fetch_message() で取得したメッセージの reply() が呼ばれること
+        観点2: message.reply() の戻り値が DiscordIncomingMessage 化されて返ること
+        観点3: suppress_embeds を省略した場合、False として message.reply() に渡ること
+        観点4: suppress_embeds=True を指定すると、そのまま message.reply() に渡ること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
+        bot_user = MagicMock(spec=discord.ClientUser, id=999)
+        client.user = bot_user
         service = DiscordService(token="dummy-token")
         message = MagicMock(spec=discord.Message)
-        message.reply = AsyncMock()
+        raw_message = MagicMock(spec=discord.Message)
+        raw_message.guild = MagicMock(id=111)
+        raw_message.channel = MagicMock(id=333)
+        raw_message.id = 444
+        raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
+        raw_message.content = "hello"
+        raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        message.reply = AsyncMock(return_value=raw_message)
         channel = MagicMock(spec=discord.TextChannel)
         channel.fetch_message = AsyncMock(return_value=message)
         client.get_channel.return_value = channel
 
         # 試験実施
-        await service.reply_message(111, 333, "hello")
+        result = await service.reply_message(111, 333, "hello")
 
         # 結果検証
-        # 観点1・観点2
+        # 観点1・観点3
         channel.fetch_message.assert_called_once_with(333)
         message.reply.assert_called_once_with("hello", suppress_embeds=False)
+        # 観点2
+        assert result == DiscordIncomingMessage(
+            guild_id=111,
+            channel_id=333,
+            message_id=444,
+            author_id=222,
+            author_name="Other User",
+            is_owned=False,
+            created_at="2026-08-01T21:34:56+09:00",
+            content="hello",
+        )
 
         # 試験実施
         message.reply.reset_mock()
         await service.reply_message(111, 333, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点3
+        # 観点4
         message.reply.assert_called_once_with("hello", suppress_embeds=True)
 
     async def test_on_message_01(self, mocker: MockerFixture):
         """on_message() が自分自身の発言・DM を無視し、それ以外はハンドラへ変換して渡すことを確認.
 
-        観点1（R011）: 他ユーザーによるサーバー内メッセージを受けると、登録済みハンドラへ
+        観点1: 他ユーザーによるサーバー内メッセージを受けると、登録済みハンドラへ
             DiscordIncomingMessage（各値が文字列化されたもの。author_name は表示名、
             is_owned は False、created_at は JST の ISO8601 文字列）が渡されること
-        観点2（R011）: 自分自身（bot）の発言はハンドラが呼ばれないこと
-        観点3（R011）: message.guild が None（DM）のメッセージはハンドラが呼ばれないこと
-        観点4（R011）: ハンドラ未登録時に呼ばれても例外にならないこと
-        観点5（R011）: ignore_own_messages=False で構築すると、自分自身（bot）の発言でも
+        観点2: 自分自身（bot）の発言はハンドラが呼ばれないこと
+        観点3: message.guild が None（DM）のメッセージはハンドラが呼ばれないこと
+        観点4: ハンドラ未登録時に呼ばれても例外にならないこと
+        観点5: ignore_own_messages=False で構築すると、自分自身（bot）の発言でも
             ハンドラ（is_owned=True）が呼ばれること
         """
         # 試験準備
@@ -256,7 +319,7 @@ class TestDiscordService:
     def test_guild_ids_01(self, mocker: MockerFixture):
         """guild_ids が参加中サーバー ID のリストとして返すことを確認.
 
-        観点1（R012）: client.guilds の各 id がそのままリストとして返ること
+        観点1: client.guilds の各 id がそのままリストとして返ること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
@@ -270,8 +333,8 @@ class TestDiscordService:
     async def test_start_stop_01(self, mocker: MockerFixture):
         """start()/stop() が接続開始・終了を制御することを確認.
 
-        観点1（R007）: start() が client.start() を非同期タスクとして起動すること
-        観点2（R007）: stop() がそのタスクをキャンセルすること
+        観点1: start() が client.start() を非同期タスクとして起動すること
+        観点2: stop() がそのタスクをキャンセルすること
         """
 
         # 試験準備
@@ -303,7 +366,7 @@ class TestDiscordService:
     async def test_start_02(self, mocker: MockerFixture):
         """Token が未設定（None）のとき start() が RuntimeError を送出することを確認.
 
-        観点1（R007）: client.start() を呼ばず RuntimeError が送出されること
+        観点1: client.start() を呼ばず RuntimeError が送出されること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
@@ -319,7 +382,7 @@ class TestDiscordService:
     def test_list_channels_01(self, mocker: MockerFixture):
         """list_channels() がテキストチャンネルのみを対象に一覧を返すことを確認.
 
-        観点1（R008）: client.get_all_channels() の戻り値のうち discord.TextChannel のみが
+        観点1: client.get_all_channels() の戻り値のうち discord.TextChannel のみが
             結果に含まれること
         """
         # 試験準備
@@ -343,7 +406,7 @@ class TestDiscordChannel:
     def test_init_01(self):
         """__init__() が service.set_message_handler() へ自身の on_message を登録することを確認.
 
-        観点1（R011）: service.set_message_handler() が channel.on_message で呼ばれること
+        観点1: service.set_message_handler() が channel.on_message で呼ばれること
         """
         # 試験準備
         service = MagicMock(spec=DiscordService)
@@ -397,7 +460,7 @@ class TestDiscordChannel:
     def test_start_01(self):
         """start()/stop() が DiscordService への委譲のみであることを確認.
 
-        観点1（R007・R010）: start()/stop() がそれぞれ service.start()/service.stop() を呼ぶこと
+        観点1: start()/stop() がそれぞれ service.start()/service.stop() を呼ぶこと
         """
         # 試験準備
         service = MagicMock(spec=DiscordService)

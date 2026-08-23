@@ -25,12 +25,12 @@ class DispatcherContext(TypedDict):
     agent_id: str
 
 
-@tool
+@tool(response_format="content_and_artifact")
 async def dispatcher_invoke_at(
     prompt: Annotated[str, Field(description=_PROMPT_DESCRIPTION)],
     at: Annotated[datetime, Field(description=_AT_DESCRIPTION)],
     runtime: ToolRuntime[DispatcherContext],
-) -> str:
+) -> tuple[str, Dispatch]:
     """指定日時に指示メッセージを発信する予定を登録する."""
     if at.tzinfo is None:
         at = at.replace(tzinfo=ZoneInfo("Asia/Tokyo"))
@@ -38,12 +38,10 @@ async def dispatcher_invoke_at(
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
     dispatch = await service.invoke(agent_id, prompt, at, DispatcherService.ONE_SHOT)
-    return PromptTemplate.from_template(_RESPONSE_TMPL).format(
-        title="Dispatcher invoke_at", description="The registered dispatch.", response=str(dispatch)
-    )
+    return dispatch.to_str(False), dispatch
 
 
-@tool
+@tool(response_format="content_and_artifact")
 async def dispatcher_invoke_delay(
     prompt: Annotated[str, Field(description=_PROMPT_DESCRIPTION)],
     runtime: ToolRuntime[DispatcherContext],
@@ -51,7 +49,7 @@ async def dispatcher_invoke_delay(
     delay_unit: IntervalUnit = IntervalUnit.SECONDS,
     interval_value: int = 0,
     interval_unit: IntervalUnit = IntervalUnit.MINUTES,
-) -> str:
+) -> tuple[str, Dispatch]:
     """開始オフセット経過後に指示メッセージを発信する予定を登録する.
 
     interval_value に 0 以下を指定すると単発発信になる。既定値のまま呼べば
@@ -66,23 +64,19 @@ async def dispatcher_invoke_delay(
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
     dispatch = await service.invoke(agent_id, prompt, at, interval_seconds)
-    return PromptTemplate.from_template(_RESPONSE_TMPL).format(
-        title="Dispatcher invoke_delay",
-        description="The registered dispatch.",
-        response=str(dispatch),
-    )
+    return dispatch.to_str(False), dispatch
 
 
-@tool
-async def dispatcher_get(dispatch_id: str, runtime: ToolRuntime[DispatcherContext]) -> str:
+@tool(response_format="content_and_artifact")
+async def dispatcher_get(
+    dispatch_id: str, runtime: ToolRuntime[DispatcherContext]
+) -> tuple[str, Dispatch | None]:
     """dispatch_id を指定して予定1件を取得する. メッセージ内容は全文を返す."""
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
     dispatch = await service.get_dispatch(agent_id, dispatch_id)
-    response = str(dispatch) if dispatch is not None else "(dispatch not found)"
-    return PromptTemplate.from_template(_RESPONSE_TMPL).format(
-        title="Dispatcher get", description="The requested dispatch, if found.", response=response
-    )
+    response = dispatch.to_str(True) if dispatch is not None else "(dispatch not found)"
+    return response, dispatch
 
 
 @tool(response_format="content_and_artifact")
@@ -102,7 +96,7 @@ async def dispatcher_list(runtime: ToolRuntime[DispatcherContext]) -> tuple[str,
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
     dispatches = await service.list_dispatch(agent_id)
-    response = "\n\n".join(str(d)[:200] for d in dispatches) if dispatches else "(no dispatches)"
+    response = "\n\n".join(d.to_str(False) for d in dispatches) if dispatches else "(no dispatches)"
     formatted = PromptTemplate.from_template(_RESPONSE_TMPL).format(
         title="Dispatcher list",
         description="List of the currently registered dispatches.",

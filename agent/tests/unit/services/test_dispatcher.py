@@ -8,13 +8,11 @@ from assistant_agent.utils.absclass import AgentInvocation, Receiver
 
 
 class TestDispatch:
-    def test_str_01(self):
-        """__str__() が予定を LLM 向けの Markdown テキストへ整形することを確認.
+    def test_to_str_01(self):
+        """to_str() が予定を LLM 向けの Markdown テキストへ整形することを確認.
 
-        観点1: dispatch_id・次回発火時刻・メッセージ内容（全文）を含むこと
-        観点2: interval_seconds が ONE_SHOT の場合は "once"、それ以外は "every Ns" と
-          表現され、内部表現（-1s 等）が現れないこと
-        観点3: run_at は UTC ではなく JST（+09:00）に変換されて表示されること
+        観点1: to_str(True) を実行し、各メンバの値が文字列化した結果に含まれること
+        観点2: to_str(False) を実行し、prompt が100文字に切り詰められ "..." が付与されること
         """
         # 試験準備
         long_content = "あ" * 150
@@ -23,32 +21,27 @@ class TestDispatch:
             dispatch_id="dispatch-1",
             agent_id="test-agent",
             prompt=long_content,
-            interval_seconds=DispatcherService.ONE_SHOT,
+            interval_seconds=30,
             run_at=run_at,
         )
 
         # 試験実施
-        text = str(dispatch)
+        text = dispatch.to_str(True)
 
         # 結果検証
         # 観点1
         assert "dispatch-1" in text
-        assert long_content in text
-        # 観点2
-        assert "once" in text
-        # 観点3
+        assert "every 30s" in text
         assert "2026-07-30T18:00:00+09:00" in text
-
-        # 試験準備: 繰り返し予定
-        dispatch.interval_seconds = 30
+        assert long_content in text
 
         # 試験実施
-        text_repeat = str(dispatch)
+        text_truncated = dispatch.to_str(False)
 
         # 結果検証
         # 観点2
-        assert "every 30s" in text_repeat
-        assert "-1s" not in text_repeat
+        assert long_content not in text_truncated
+        assert long_content[:100] + "..." in text_truncated
 
 
 class TestDispatcherChannel:

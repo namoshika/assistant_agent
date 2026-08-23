@@ -21,12 +21,12 @@ async def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
     """
     # 試験準備
     m_service = MagicMock(spec=DispatcherService)
-    m_service.invoke.return_value = Dispatch(
+    m_service.invoke.side_effect = lambda agent_id, prompt, at, interval_seconds: Dispatch(
         dispatch_id="dispatch-1",
-        agent_id="test-agent",
-        prompt="おはよう",
-        interval_seconds=DispatcherService.ONE_SHOT,
-        run_at=datetime.now(UTC),
+        agent_id=agent_id,
+        prompt=prompt,
+        interval_seconds=interval_seconds,
+        run_at=at,
     )
     agent = create_agent(
         model=llm, tools=[tools.dispatcher_invoke_at], context_schema=DispatcherContext
@@ -57,12 +57,12 @@ async def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
     """
     # 試験準備
     m_service = MagicMock(spec=DispatcherService)
-    m_service.invoke.return_value = Dispatch(
+    m_service.invoke.side_effect = lambda agent_id, prompt, at, interval_seconds: Dispatch(
         dispatch_id="dispatch-2",
-        agent_id="test-agent",
-        prompt="こんにちは",
-        interval_seconds=DispatcherService.ONE_SHOT,
-        run_at=datetime.now(UTC),
+        agent_id=agent_id,
+        prompt=prompt,
+        interval_seconds=interval_seconds,
+        run_at=at,
     )
     agent = create_agent(
         model=llm, tools=[tools.dispatcher_invoke_delay], context_schema=DispatcherContext

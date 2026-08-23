@@ -18,7 +18,7 @@ from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation
 from assistant_agent.utils.context import ContextRegistry
 
-_DISPATCHER_MESSAGE_TMPL = """\
+DISPATCHER_CHANNEL_TMPL = """\
 # Dispatcher Channel
 ## Guideline
 イベントを受信しました。行動後、以下の形式で出力してください。
@@ -46,7 +46,21 @@ _DISPATCHER_MESSAGE_TMPL = """\
 ```
 
 ## Received Dispatch
-{{ dispatch }}
+{dispatch}
+"""
+
+DISPATCHER_DISPATCH_TMPL = """\
+### Dispatch
+
+```yaml
+dispatch_id (予定 ID): {dispatch_id}
+interval (発火間隔): {interval}
+run_at (発火日時（JST)): {run_at}
+```
+
+<section>
+{prompt}
+</section>
 """
 
 
@@ -77,19 +91,25 @@ class Dispatch:
 
     def __str__(self) -> str:
         """LLM への提示用に、予定の内容を整形する."""
+        return self.to_str(False)
+
+    def to_str(self, full: bool) -> str:
+        """予定の内容を整形する.
+
+        full=False では prompt を 100 文字で切り詰め "..." を付与する。
+        full=True では prompt を全文出力する。
+        """
+        prompt = self.prompt if full or len(self.prompt) <= 100 else self.prompt[:100] + "..."
         interval = (
             "once"
             if self.interval_seconds == DispatcherService.ONE_SHOT
             else f"every {self.interval_seconds}s"
         )
-        run_at_jst = self.run_at.astimezone(ZoneInfo("Asia/Tokyo"))
-        return (
-            f"## Dispatch (dispatch_id: {self.dispatch_id})\n"
-            f"### Metadata\n"
-            f"- interval: {interval}\n"
-            f"- run_at: {run_at_jst.isoformat()}\n\n"
-            f"### Prompt\n"
-            f"{self.prompt}"
+        return DISPATCHER_DISPATCH_TMPL.format(
+            dispatch_id=self.dispatch_id,
+            interval=interval,
+            run_at=self.run_at.astimezone(ZoneInfo("Asia/Tokyo")).isoformat(),
+            prompt=prompt,
         )
 
 
@@ -266,9 +286,9 @@ class DispatcherChannel(ActiveEmitter):
                     datetime.now(UTC), self._agent_ids
                 ):
                     try:
-                        prompt = PromptTemplate.from_template(
-                            _DISPATCHER_MESSAGE_TMPL, template_format="jinja2"
-                        ).format(dispatch=dispatch)
+                        prompt = PromptTemplate.from_template(DISPATCHER_CHANNEL_TMPL).format(
+                            dispatch=dispatch.to_str(True)
+                        )
                         invocation = AgentInvocation(
                             input={"messages": [HumanMessage(content=prompt)]},
                             context={

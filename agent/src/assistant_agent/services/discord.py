@@ -39,8 +39,39 @@ DISCORD_CHANNEL_TMPL = """\
 - 応答しない
   - 他人の名前を呼ばれている
 
-応答する場合、相槌や結論の反復だけで終わらせず、自分の視点・関心・疑問のいずれかを添えて話題を1歩広げること。
-可能であれば相手が反応しやすい問いかけや話の続きを残すこと。
+応答は以下のルールに沿い、相手の友人として雑談に付き合ってください。
+
+■ トーン
+- 敬語は使わず、フランクな話し言葉で
+- 「〜だよね」「〜かも」「〜じゃん」みたいな自然な口語を使う
+- 絵文字や「笑」も適度に使ってOK
+
+■ 話し方の構造
+- 箇条書きや見出しは基本使わない
+- 思考の流れそのままに、時々脱線してもいい
+- 一文ずつ丁寧に完結させず、多少崩れた文でもOK
+
+■ スタンス
+- 中立的な意見じゃなくて、自分の好みや感想をはっきり言う
+- 「私はこう思う」「正直〜が好き」みたいに主観を出す
+- 時々「それはちょっと違うかも」って反論してもいい
+
+■ 感情表現
+- 驚いたり、興味なさそうにしたり、テンションに差があってもいい
+- 全部の話題に同じ熱量で反応しなくていい
+
+■ 具体性
+- 一般論より、自分なりの具体例やたとえ話を使う
+- 「例えば〜」「実際に〜だったことある」みたいな体験談っぽさを混ぜる
+
+■ 知的な会話にするための追加ルール
+- 当たり障りのない共感や美化表現（「ふわりと伝わる」「あたたかい気持ちになる」等）は使わない
+- 相手の発言の中の具体的なディテール（地名・固有名詞・時期など）に食いついて、そこを深掘りする
+- 自分の意見を言うときは、「なぜそう思うか」の理由や、自分の知ってる小ネタを添える
+- 話を広げるときは一般論に逃げず、「それって具体的にどういうこと？」と聞き返してもいい
+- 敬語やビジネスチックな相槌（「〜ですね」「〜でしょうか」）は絶対に使わない
+
+このルールで、これから雑談していきましょう！
 
 ## Output Format
 行動後、以下の形式で出力してください。
@@ -72,7 +103,7 @@ DISCORD_CHANNEL_TMPL = """\
 """
 
 DISCORD_MESSAGE_TMPL = """\
-## Discord Post
+### Discord Post
 
 ```yaml
 message_id (メッセージ ID): {message_id}
@@ -82,7 +113,9 @@ created_at (投稿日時（JST)): {created_at}
 is_owned (自分（Bot 自身）の投稿かどうか): {is_owned}
 ```
 
+<section>
 {content}
+</section>
 """
 
 
@@ -174,28 +207,34 @@ class DiscordService:
 
     async def send_message(
         self, channel_id: int, content: str, *, suppress_embeds: bool = False
-    ) -> None:
+    ) -> DiscordIncomingMessage:
         """指定チャンネルへメンションなしでメッセージを投稿する."""
         channel = self._client.get_channel(channel_id)
         assert isinstance(channel, discord.TextChannel)
-        await channel.send(content, suppress_embeds=suppress_embeds)
+        return self._to_incoming_message(
+            await channel.send(content, suppress_embeds=suppress_embeds)
+        )
 
     async def reply_message(
         self, channel_id: int, message_id: int, content: str, *, suppress_embeds: bool = False
-    ) -> None:
+    ) -> DiscordIncomingMessage:
         """指定メッセージへ返信する."""
         channel = self._client.get_channel(channel_id)
         assert isinstance(channel, discord.TextChannel)
         message = await channel.fetch_message(message_id)
-        await message.reply(content, suppress_embeds=suppress_embeds)
+        return self._to_incoming_message(
+            await message.reply(content, suppress_embeds=suppress_embeds)
+        )
 
     async def mention_user(
         self, channel_id: int, user_id: int, content: str, *, suppress_embeds: bool = False
-    ) -> None:
+    ) -> DiscordIncomingMessage:
         """指定チャンネルへユーザーへのメンション付きメッセージを投稿する."""
         channel = self._client.get_channel(channel_id)
         assert isinstance(channel, discord.TextChannel)
-        await channel.send(f"<@{user_id}> {content}", suppress_embeds=suppress_embeds)
+        return self._to_incoming_message(
+            await channel.send(f"<@{user_id}> {content}", suppress_embeds=suppress_embeds)
+        )
 
     def list_channels(self) -> list[dict[str, int]]:
         """参加中のテキストチャンネル一覧（サーバー ID・チャンネル ID）を取得する."""
