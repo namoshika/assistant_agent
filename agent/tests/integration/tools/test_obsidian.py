@@ -10,8 +10,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 import assistant_agent.tools.obsidian as tools
 from assistant_agent.entities.base import VaultUtils
-from assistant_agent.services import VaultObsidianRetriever
-from assistant_agent.services.vault_obsidian import SearchFilters
+from assistant_agent.services import ObsidianRetriever
 from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils.context import CommonContext
 
@@ -24,7 +23,7 @@ class _FakeChatModel(GenericFakeChatModel):
 @pytest.mark.integration
 async def test_obsidian_vault_search_01(
     pg_conn: PostgresStoreConnector,
-    pg_retriever_obs: VaultObsidianRetriever,
+    pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type,
     docs_obs: list[Document],
 ) -> None:
@@ -80,14 +79,18 @@ async def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
     """実際の LLM から obsidian_vault_search をフィルタなしで呼び出せるか確認.
 
     観点1: LLM が search_query のみで tool call を生成し
-        search_documents が filters=None で呼ばれる
+        search_chunks が filters=None で呼ばれる
     """
     # 試験準備
     docs = [
-        Document(id="doc-1", page_content="本文", metadata={"file_path": "02_Daily/2026-01-01.md"})
+        Document(
+            id="doc-1",
+            page_content="本文",
+            metadata={"document_id": "doc-1", "file_path": "02_Daily/2026-01-01.md"},
+        )
     ]
-    m_store = MagicMock()
-    m_store.search_documents = AsyncMock(return_value=docs)
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = AsyncMock(return_value=docs)
     agent = create_agent(
         model=llm, tools=[tools.obsidian_vault_search], context_schema=CommonContext
     )
@@ -101,7 +104,7 @@ async def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
     # 結果検証
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert isinstance(tool_msg.artifact, list)
-    assert m_store.search_documents.call_args.kwargs.get("filters") is None
+    assert m_store.search_chunks.call_args.kwargs.get("filters") is None
 
 
 @pytest.mark.integration
@@ -109,14 +112,18 @@ async def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
     """実際の LLM から obsidian_vault_search をフィルタありで呼び出せるか確認.
 
     観点1: LLM が MetadataFilters を含む tool call を生成し
-        search_documents が filters 付きで呼ばれる
+        search_chunks が filters 付きで呼ばれる
     """
     # 試験準備
     docs = [
-        Document(id="doc-1", page_content="本文", metadata={"file_path": "02_Daily/2026-01-01.md"})
+        Document(
+            id="doc-1",
+            page_content="本文",
+            metadata={"document_id": "doc-1", "file_path": "02_Daily/2026-01-01.md"},
+        )
     ]
-    m_store = MagicMock()
-    m_store.search_documents = AsyncMock(return_value=docs)
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = AsyncMock(return_value=docs)
     agent = create_agent(
         model=llm, tools=[tools.obsidian_vault_search], context_schema=CommonContext
     )
@@ -130,16 +137,16 @@ async def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
     # 結果検証
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert isinstance(tool_msg.artifact, list)
-    filters = m_store.search_documents.call_args.kwargs.get("filters")
+    filters = m_store.search_chunks.call_args.kwargs.get("filters")
     assert filters is not None
-    assert isinstance(filters, SearchFilters)
-    assert filters.date is not None
+    assert isinstance(filters, dict)
+    assert "date" in filters
 
 
 @pytest.mark.integration
 async def test_obsidian_vault_get_01(
     pg_conn: PostgresStoreConnector,
-    pg_retriever_obs: VaultObsidianRetriever,
+    pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type,
     docs_obs: list[Document],
 ) -> None:

@@ -1,47 +1,26 @@
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any
+import os
+from collections.abc import Callable, Sequence
 
 import yaml
 from langchain_core.documents import Document
 from langchain_core.prompts import PromptTemplate
 
 # --------------------------------
-# Utils: format_doc_ids
-# --------------------------------
-_DOCUMENT_IDS_TMPL_STR = """\
-Search results ({{ documents | length }} documents found):
-{% for doc in documents -%}
-- { document_id: "{{ doc.id }}", file_path: "{{ doc.metadata['file_path'] }}" }
-{% endfor %}
-Use obsidian_vault_get with document_ids to retrieve full content.
-"""
-
-
-def format_doc_ids(documents: Sequence[Document]) -> str:
-    """Document リストから document_id と file_path の一覧文字列を返す."""
-    return (
-        PromptTemplate.from_template(_DOCUMENT_IDS_TMPL_STR, template_format="jinja2")
-        .invoke({"documents": documents})
-        .to_string()
-    )
-
-
-# --------------------------------
 # Utils: format_doc_list
 # --------------------------------
 _DOCS_OBS_TMPL_STR = """\
 {% for doc in docs -%}
-title: {{ doc.title }}
+title: {{ extract_title(doc) }}
 ===
 
-{% if doc.frontmatter -%}
+{% set meta = extract_meta(doc) -%}
+{% if meta -%}
 ```yaml
-{{ to_yaml(doc.frontmatter) -}}
+{{ meta }}
 ```
 {%- endif %}
 
-{{ doc.contents }}
+{{ doc.page_content }}
 {%- if not loop.last %}
 
 ---
@@ -51,22 +30,30 @@ title: {{ doc.title }}
 """
 
 
-@dataclass
-class ContentsWithFrontmatter:
-    title: str
-    contents: str
-    frontmatter: dict[str, Any] | None
+def _default_title(doc: Document) -> str:
+    return os.path.basename(doc.metadata["file_path"])
 
 
-def format_doc_list(documents: Sequence[ContentsWithFrontmatter]) -> str:
-    """Document オブジェクトのリストを、エージェントが読みやすいテキスト形式に整形する."""
-    return (
-        PromptTemplate.from_template(_DOCS_OBS_TMPL_STR, template_format="jinja2")
-        .invoke(
-            {
-                "docs": documents,
-                "to_yaml": lambda text: yaml.safe_dump(text, allow_unicode=True),
-            }
-        )
-        .to_string()
+def _default_meta(doc: Document) -> str:
+    meta = {k: v for k, v in doc.metadata.items() if k != "document_content_hash"}
+    return yaml.safe_dump(meta, allow_unicode=True) if meta else ""
+
+
+def format_doc_list(
+    documents: Sequence[Document],
+    extract_title: Callable[[Document], str] = _default_title,
+    extract_meta: Callable[[Document], str] = _default_meta,
+) -> str:
+    """Document オブジェクトのリストを、エージェントが読みやすいテキスト形式に整形する.
+
+    Args:
+        documents: 整形対象の Document リスト。
+        extract_title: Document から表題文字列を作る関数。
+        extract_meta: Document から frontmatter 文字列（YAML）を作る関数。
+
+    """
+    return PromptTemplate.from_template(_DOCS_OBS_TMPL_STR, template_format="jinja2").format(
+        docs=documents,
+        extract_title=extract_title,
+        extract_meta=extract_meta,
     )

@@ -1,12 +1,15 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from langchain.agents import create_agent
 from langchain_core.documents import Document
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from pydantic import ValidationError
 
 import assistant_agent.tools.obsidian as tools
-from assistant_agent.services.vault_obsidian import DateFilter, SearchFilters
+from assistant_agent.services import ObsidianRetriever
+from assistant_agent.tools.obsidian import DateFilter
 
 
 class _FakeChatModel(GenericFakeChatModel):
@@ -16,24 +19,41 @@ class _FakeChatModel(GenericFakeChatModel):
         return self
 
 
+def test_date_filter_01():
+    """DateFilter の gte, lte 排他制約を確認.
+
+    観点1: gte のみ指定した場合は生成できること
+    観点2: lte のみ指定した場合は生成できること
+    観点3: gte と lte を同時に指定した場合は ValidationError となること
+    """
+    # 試験実施 & 結果検証
+    # 観点1
+    DateFilter(gte="2025-01-01 00:00:00")  # pyright: ignore[reportCallIssue]
+    # 観点2
+    DateFilter(lte="2025-01-01 00:00:00")  # pyright: ignore[reportCallIssue]
+    # 観点3
+    with pytest.raises(ValidationError):
+        DateFilter(gte="2025-01-01 00:00:00", lte="2025-12-31 00:00:00")  # pyright: ignore[reportCallIssue]
+
+
 async def test_obsidian_vault_search_01():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認.
 
-    観点1: full_fetch=False のとき search_documents() が top_k=10 で呼ばれる
+    観点1: full_fetch=False のとき search_chunks() が top_k=10, filters=None で呼ばれる
     観点2:
-        結果が ToolMessage として返り、content に document_id が含まれ、
-        artifact が search_documents() の返り値と一致する
+        結果が ToolMessage として返り、content に document_id と page_content が含まれ、
+        artifact が search_chunks() の返り値と一致する
     """
     # 試験準備
-    docs = [
+    chunks = [
         Document(
             id="doc-id-1",
             page_content="ノート本文",
-            metadata={"file_path": "notes/idea.md"},
+            metadata={"document_id": "doc-id-1", "file_path": "notes/idea.md"},
         )
     ]
-    m_store = MagicMock()
-    m_store.search_documents = AsyncMock(return_value=docs)
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = AsyncMock(return_value=chunks)
 
     ai_msg = AIMessage(
         content="",
@@ -56,24 +76,23 @@ async def test_obsidian_vault_search_01():
 
     # 結果検証
     # 観点1
-    m_store.search_documents.assert_called_once_with("アイデア", top_k=10, filters=None)
+    m_store.search_chunks.assert_called_once_with("アイデア", top_k=10, filters=None)
 
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "doc-id-1" in tool_msg.content
-    assert "ノート本文" not in tool_msg.content
-    assert tool_msg.artifact is docs
+    assert "ノート本文" in tool_msg.content
+    assert tool_msg.artifact is chunks
 
 
 async def test_obsidian_vault_search_02():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認 (full_fetch=True).
 
-    観点1: full_fetch=True のとき search_documents() が top_k=9999 で呼ばれる
+    観点1: full_fetch=True のとき search_chunks() が top_k=9999 で呼ばれる
     """
     # 試験準備
-    m_store = MagicMock()
-    m_store.search_documents = AsyncMock(return_value=[])
-
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = AsyncMock(return_value=[])
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -95,25 +114,24 @@ async def test_obsidian_vault_search_02():
 
     # 結果検証
     # 観点1
-    m_store.search_documents.assert_called_once_with("アイデア", top_k=9999, filters=None)
+    m_store.search_chunks.assert_called_once_with("アイデア", top_k=9999, filters=None)
 
 
 async def test_obsidian_vault_search_03():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認 (filters 有り).
 
-    観点1: search_documents が filters 付きで呼ばれる
+    観点1: search_chunks が dict 変換後の filters 付きで呼ばれる
     """
     # 試験準備
-    filters = SearchFilters(date=DateFilter(gte="2025-01-01 00:00:00"))  # pyright: ignore[reportCallIssue]
-    docs = [
+    chunks = [
         Document(
             id="doc-id-1",
             page_content="ノート本文",
-            metadata={"file_path": "notes/idea.md"},
+            metadata={"document_id": "doc-id-1", "file_path": "notes/idea.md"},
         )
     ]
-    m_store = MagicMock()
-    m_store.search_documents = AsyncMock(return_value=docs)
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = AsyncMock(return_value=chunks)
 
     ai_msg = AIMessage(
         content="",
@@ -140,10 +158,9 @@ async def test_obsidian_vault_search_03():
 
     # 結果検証
     # 観点1
-    call_kwargs = m_store.search_documents.call_args
-    assert call_kwargs.args == ("アイデア",)
-    assert call_kwargs.kwargs["top_k"] == 10
-    assert call_kwargs.kwargs["filters"] == filters
+    m_store.search_chunks.assert_called_once_with(
+        "アイデア", top_k=10, filters={"date": {"$gte": "2025-01-01 00:00:00"}}
+    )
 
 
 async def test_obsidian_vault_get_01():
@@ -153,16 +170,20 @@ async def test_obsidian_vault_get_01():
     観点2:
         結果が ToolMessage として返り、content に path と page_content が含まれ、artifact が
         get_documents_by_ids() の返り値と一致する
+    観点3: document_content_hash（DB内部管理用の値）は content に含まれない
     """
     # 試験準備
     docs = [
         Document(
             id="doc-id-2",
             page_content="取得したノート",
-            metadata={"file_path": "folder/note.md"},
+            metadata={
+                "file_path": "folder/note.md",
+                "document_content_hash": "internal-hash-should-not-leak",
+            },
         )
     ]
-    m_store = MagicMock()
+    m_store = MagicMock(spec=ObsidianRetriever)
     m_store.get_documents_by_ids = AsyncMock(return_value=docs)
 
     ai_msg = AIMessage(
@@ -192,6 +213,8 @@ async def test_obsidian_vault_get_01():
     assert "title: note.md" in tool_msg.content
     assert "取得したノート" in tool_msg.content
     assert tool_msg.artifact is docs
+    # 観点3
+    assert "internal-hash-should-not-leak" not in tool_msg.content
 
 
 def _make_agent(tool_calls_msg: AIMessage, *tools):

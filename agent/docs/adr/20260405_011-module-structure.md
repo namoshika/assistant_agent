@@ -26,7 +26,7 @@ src/assistant_agent/
 ├── loader/
 │   └── obsidian.py      # Obsidian Vault からのドキュメント取り込み
 ├── retriever/
-│   └── vault_obsidian.py  # LlamaIndex を使った Vault レトリーバー (VaultObsidianRetriever)
+│   └── obsidian.py  # LlamaIndex を使った Vault レトリーバー (ObsidianRetriever)
 └── utils/
     ├── absclass.py      # 抽象基底クラス (StoreConnector)
     ├── mlflow.py        # MLflow ラッパー (LangGraphChatAgent / LangGraphResponsesAgent)
@@ -45,7 +45,7 @@ src/assistant_agent/
 | `pack.py` | `agents.build_agent()` を呼んで `mlflow.models.set_model()` に登録する薄いエントリポイント。ADR-003 時代の `agent.py`（`connector` / `context` / `graph` を直接組み合わせて `set_model()` を呼んでいた）の役割を引き継ぐ |
 | `tools.py` | `get_tools()` が返す `@tool` 関数群。`ToolRuntime[ContextSchema]` 経由でコンテキストを受け取る |
 | `loader/obsidian.py` | `ObsidianReader`（Vault ディレクトリ → Document リスト変換）|
-| `retriever/vault_obsidian.py` | `VaultObsidianRetriever`。LlamaIndex IngestionPipeline でチャンク管理し、ベクター検索・ID 引き当て・バックリンク取得・Chunk 層の同期を提供する |
+| `retriever/obsidian.py` | `ObsidianRetriever`。LlamaIndex IngestionPipeline でチャンク管理し、ベクター検索・ID 引き当て・バックリンク取得・Chunk 層の同期を提供する |
 | `utils/absclass.py` | `StoreConnector` 抽象クラス。VectorStore / DocumentStore / SQLAlchemy Engine の生成インタフェースを規定 |
 | `utils/store_connector.py` | `StoreConnector` の DB バックエンド別実装。`agents.py` から利用される |
 | `utils/mlflow.py` | `LangGraphChatAgent`（`ChatAgent` サブクラス）・`LangGraphResponsesAgent`（`ResponsesAgent` サブクラス）の MLflow ラッパー |

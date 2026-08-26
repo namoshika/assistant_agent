@@ -1,10 +1,9 @@
 import hashlib
 from abc import abstractmethod
-from collections.abc import Sequence
 from datetime import datetime
 
 from langchain_core.documents import Document
-from sqlalchemy import JSON, DateTime, Integer, Row, String, Text, delete, insert, select
+from sqlalchemy import JSON, DateTime, Integer, String, Text, delete, insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.elements import ColumnElement
@@ -78,37 +77,3 @@ class VaultUtils:
             await session.execute(delete(raw_entity))
             await session.execute(insert(raw_entity), rows)
             await session.commit()
-
-    @staticmethod
-    async def sync_chunks(
-        doc_entity: type[DocumentFields], chk_entity: type, sa_engine: AsyncEngine
-    ) -> Sequence[Row]:
-        """doc_entity と chunk_entity を document_id で比較し、chunk 側を差分同期する.
-
-        削除対象（hash 変更 / doc から消えた doc_id）のチャンクは実行済み。
-        戻り値は再埋め込みが必要な doc_entity の行（新規・変更分）。
-        """
-        # doc 側: 同じ (document_id, hash) の chunk 行が無い = 新規または変更された doc 行
-        matching_chunk = (
-            select(chk_entity.document_id)
-            .where(chk_entity.document_id == doc_entity.document_id)
-            .where(chk_entity.document_content_hash == doc_entity.document_content_hash)
-            .correlate(doc_entity)
-        )
-        diff_stmt = select(doc_entity).where(~matching_chunk.exists())
-
-        # chunk 側: 同じ (document_id, hash) の doc 行が無い = 削除すべき旧チャンク
-        matching_doc = (
-            select(doc_entity.document_id)
-            .where(doc_entity.document_id == chk_entity.document_id)
-            .where(doc_entity.document_content_hash == chk_entity.document_content_hash)
-            .correlate(chk_entity)
-        )
-        delete_stmt = delete(chk_entity).where(~matching_doc.exists())
-
-        async with sa_engine.connect() as conn:
-            diff_rows = (await conn.execute(diff_stmt)).all()
-            await conn.execute(delete_stmt)
-            await conn.commit()
-
-        return diff_rows

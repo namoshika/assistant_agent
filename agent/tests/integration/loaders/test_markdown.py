@@ -7,7 +7,7 @@ from assistant_agent.loaders.markdown import MarkdownLoader
 
 
 @pytest.mark.integration
-def test_load_data_01():
+def test_load_01():
     """DirectoryLoader + MarkdownLoader で docs/dataset_website/ を読み込めるか確認.
 
     観点1: 結果が 1 件以上であること

@@ -19,7 +19,7 @@ ADR-015 の核心（`thread_id` は `Agent` が内部管理し、外部から渡
 
 - ロールオーバーの発火条件は `thread_id` に埋め込まれた `uuid7` 部分の生成時刻からの経過日数のみとし、`deepagents` の圧縮イベント（`_summarization_event`・`cutoff_index`）には一切依存しない。圧縮検知という関心事と thread 世代交代という関心事を分離する
 - ロールオーバー時は旧 `thread_id` の会話全体を `Agent` 自身が要約し、生ログを仮想ファイルシステム（`StoreBackend`）へ退避したうえで、要約を新 `thread_id` の会話冒頭へ引き継ぐ
-- 旧 `thread_id` の checkpoint 自体の削除は `Agent` の責務に含めず、運用者が手動実行するメンテナンスノートブック（`scripts/04_maintenance.ipynb`）に委ねる
+- 旧 `thread_id` の checkpoint 自体の削除は `Agent` の責務に含めず、運用者が手動実行するメンテナンスノートブック（`scripts/05_maintenance.ipynb`）に委ねる
 
 `thread_id` は `f"{agent_id}:{uuid.uuid7()}"` の形式で払い出す。`agent_id` を prefix に含めることで、複数エージェントが同一 checkpointer・store を共有しても、起動時の直近 thread_id 検索やメンテナンスノートブックでのグルーピングをエージェント単位で絞り込める。
 

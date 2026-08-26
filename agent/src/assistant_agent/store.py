@@ -1,3 +1,6 @@
+from types import TracebackType
+from typing import Self
+
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -16,6 +19,24 @@ class PostgresStoreConnector(StoreConnector):
         self._url = make_url(connection_string)
         self._engine: AsyncEngine | None = None
         self._engine_sync: Engine | None = None
+
+    async def __aenter__(self) -> Self:
+        """接続の遅延生成を維持したまま自身を返す."""
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """生成済みの SQLAlchemy Engine を解放する."""
+        try:
+            if self._engine is not None:
+                await self._engine.dispose()
+        finally:
+            if self._engine_sync is not None:
+                self._engine_sync.dispose()
 
     def get_engine(self) -> AsyncEngine:
         """PostgreSQL の SQLAlchemy AsyncEngine を生成する（キャッシュあり）."""

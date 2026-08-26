@@ -17,7 +17,8 @@ from sqlalchemy.orm import DeclarativeBase
 from assistant_agent.entities import base, postgres
 from assistant_agent.entities.postgres import ChunkFields
 from assistant_agent.loaders import ObsidianLoader
-from assistant_agent.services import VaultObsidianRetriever, VaultSampleRetriever
+from assistant_agent.services import ObsidianRetriever
+from assistant_agent.services.retriever import RetrieverBase
 from assistant_agent.store import PostgresStoreConnector
 
 
@@ -144,8 +145,8 @@ async def pg_entity_obs(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncI
 @pytest.fixture()
 def pg_retriever_obs(
     pg_conn: PostgresStoreConnector, pg_entity_obs: type, pg_entity_chk: type
-) -> VaultObsidianRetriever:
-    """実際の PostgreSQL に接続した VaultObsidianRetriever.
+) -> ObsidianRetriever:
+    """実際の PostgreSQL に接続した ObsidianRetriever.
 
     AA_PG_CONNECTION_STRING と AA_GEMINI_API_KEY 環境変数が必要。
     """
@@ -153,29 +154,16 @@ def pg_retriever_obs(
     if not api_key:
         pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
 
-    return VaultObsidianRetriever(
-        store_conn=pg_conn,
-        chunk_entity=pg_entity_chk,
-        embed_model=GoogleGenerativeAIEmbeddings(
+    return ObsidianRetriever(
+        pg_conn,
+        pg_entity_obs,
+        pg_entity_chk,
+        RecursiveCharacterTextSplitter(),
+        GoogleGenerativeAIEmbeddings(
             model="gemini-embedding-001",
             api_key=SecretStr(api_key),
         ),
-        splitter=RecursiveCharacterTextSplitter(),
-        vault_entity=pg_entity_obs,
     )
-
-
-@pytest.fixture()
-def docs_smpl() -> list[Document]:
-    """結合テスト用 サンプル ドキュメントリスト."""
-    return [
-        Document(
-            page_content=f"ウェブサイトコンテンツ {i}",
-            id=f"website-doc-{i:02d}",
-            metadata={"file_path": f"https://example.com/page{i}"},
-        )
-        for i in range(3)
-    ]
 
 
 @pytest.fixture()
@@ -200,21 +188,41 @@ async def pg_entity_smpl(pg_conn: PostgresStoreConnector, test_id: str) -> Async
 
 
 @pytest.fixture()
-def pg_retriever_smpl(
+def pg_retriever_base(
     pg_conn: PostgresStoreConnector, pg_entity_smpl: type, pg_entity_chk: type
-) -> VaultSampleRetriever:
-    """実際の PostgreSQL に接続した VaultSampleRetriever."""
+) -> RetrieverBase:
+    """実際の PostgreSQL に接続した RetrieverBase.
+
+    AA_PG_CONNECTION_STRING と AA_GEMINI_API_KEY 環境変数が必要。
+    """
     api_key = os.environ.get("AA_GEMINI_API_KEY")
     if not api_key:
         pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
 
-    return VaultSampleRetriever(
-        chunk_entity=pg_entity_chk,
-        store_conn=pg_conn,
-        splitter=RecursiveCharacterTextSplitter(),
-        embed_model=GoogleGenerativeAIEmbeddings(
+    return RetrieverBase(
+        pg_conn,
+        pg_entity_smpl,
+        pg_entity_chk,
+        RecursiveCharacterTextSplitter(chunk_size=20, chunk_overlap=2),
+        GoogleGenerativeAIEmbeddings(
             model="gemini-embedding-001",
             api_key=SecretStr(api_key),
         ),
-        vault_entity=pg_entity_smpl,
+        set(),
     )
+
+
+@pytest.fixture()
+def docs_base() -> list[Document]:
+    """RetrieverBase 結合テスト用サンプル（date メタデータ付き）."""
+    return [
+        Document(
+            id=f"base-doc-{i:02d}",
+            page_content=f"ベース検証用コンテンツ {i} " * 4,
+            metadata={
+                "file_path": f"base/{i:02d}.md",
+                "date": f"2026-0{i + 1}-01T00:00:00",
+            },
+        )
+        for i in range(3)
+    ]

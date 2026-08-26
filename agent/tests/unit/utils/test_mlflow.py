@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.graph.state import CompiledStateGraph
 from mlflow.types.agent import ChatAgentMessage
 from mlflow.types.responses import (
     ResponsesAgentRequest,
@@ -8,6 +9,7 @@ from mlflow.types.responses import (
 )
 from mlflow.types.responses_helpers import Message
 
+from assistant_agent.utils.context import CommonContext
 from assistant_agent.utils.mlflow import LangGraphChatAgent, LangGraphResponsesAgent
 
 
@@ -22,12 +24,12 @@ class TestLangGraphResponsesAgent:
             - messages モード → response.output_text.delta → output に含まれない
         """
         # 試験準備
-        m_agent = MagicMock()
+        m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.stream.return_value = iter(self._make_mixed_stream())
         request = ResponsesAgentRequest(input=[Message(role="user", content="hello")])
 
         # 試験実施
-        m_context = MagicMock()
+        m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphResponsesAgent(m_agent, m_context)
         result = wrapper.predict(request)
 
@@ -55,12 +57,12 @@ class TestLangGraphResponsesAgent:
             - messages モード: AIMessageChunk → response.output_text.delta
         """
         # 試験準備
-        m_agent = MagicMock()
+        m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.stream.return_value = iter(self._make_mixed_stream())
         request = ResponsesAgentRequest(input=[Message(role="user", content="hello")])
 
         # 試験実施
-        m_context = MagicMock()
+        m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphResponsesAgent(m_agent, m_context)
         events = list(wrapper.predict_stream(request))
 
@@ -105,7 +107,7 @@ class TestLangGraphChatAgent:
         観点2: 最後の assistant メッセージのみが返ること
         """
         # 試験準備
-        m_agent = MagicMock()
+        m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
@@ -121,7 +123,7 @@ class TestLangGraphChatAgent:
         messages = [ChatAgentMessage(role="user", content="hello")]
 
         # 試験実施
-        m_context = MagicMock()
+        m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphChatAgent(m_agent, m_context)
         result = await wrapper.predict_async(messages)
 
@@ -144,12 +146,12 @@ class TestLangGraphChatAgent:
         観点3: content が空の AIMessageChunk はスキップされること
         """
         # 試験準備
-        m_agent = MagicMock()
+        m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.astream.return_value = self._make_messages_stream()
         messages = [ChatAgentMessage(role="user", content="hello")]
 
         # 試験実施
-        m_context = MagicMock()
+        m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphChatAgent(m_agent, m_context)
         chunks = [item async for item in wrapper.predict_stream_async(messages)]
 

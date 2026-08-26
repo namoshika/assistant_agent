@@ -38,6 +38,8 @@ services:
 
   chatbot:
     build: { context: chatbot }
+    environment:
+      - OPENAI_API_BASE_URLS=http://agent:8000/api;http://agent-rune:8000/api;http://agent-holo:8000/api
     volumes:
       - chatbot_data:/app/backend/data:cached
     ports:

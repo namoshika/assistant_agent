@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from pytest_mock import MockerFixture
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from assistant_agent.store import PostgresStoreConnector
 
@@ -12,7 +13,7 @@ class TestPostgresStoreConnector:
         観点1: create_async_engine が postgresql+asyncpg ドライバの URL で呼ばれること
         観点2: 1回目と2回目の呼び出しが同一インスタンスを返すこと
         """
-        mock_engine = MagicMock()
+        mock_engine = MagicMock(spec=AsyncEngine)
         with patch(
             "assistant_agent.store.create_async_engine", return_value=mock_engine
         ) as mock_cae:

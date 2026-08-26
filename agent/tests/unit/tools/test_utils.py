@@ -1,6 +1,7 @@
 import urllib.error
 from datetime import datetime
 from email.message import Message
+from http.client import HTTPResponse
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
@@ -83,7 +84,7 @@ def test_web_fetch_01(mocker: MockerFixture):
     # 試験準備
     headers = Message()
     headers["Content-Type"] = "text/plain; charset=utf-8"
-    m_resp = MagicMock()
+    m_resp = MagicMock(spec=HTTPResponse)
     m_resp.status = 200
     m_resp.headers = headers
     m_resp.read.return_value = b"response body"
@@ -125,7 +126,7 @@ def test_web_fetch_02(mocker: MockerFixture):
     # 試験準備
     headers = Message()
     headers["Content-Type"] = "text/plain"
-    m_resp = MagicMock()
+    m_resp = MagicMock(spec=HTTPResponse)
     m_resp.status = 200
     m_resp.headers = headers
     m_resp.read.return_value = "日本語本文".encode()

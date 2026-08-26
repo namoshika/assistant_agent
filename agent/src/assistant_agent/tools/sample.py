@@ -1,5 +1,4 @@
 import logging
-import os
 from collections.abc import Sequence
 from typing import TypedDict
 
@@ -8,11 +7,11 @@ from langchain_core.documents import Document
 from pydantic import BaseModel, Field
 
 import assistant_agent.utils.format as fmt
-from assistant_agent.services import VaultSampleRetriever
+from assistant_agent.services import SampleRetriever
 
 
 class SampleContext(TypedDict):
-    sample_retriever: VaultSampleRetriever
+    sample_retriever: SampleRetriever
 
 
 # --------------------------------
@@ -32,17 +31,8 @@ async def sample_search(
     """Perform vector search on web pages saved in Local DB."""
     retriever = runtime.context["sample_retriever"]
     try:
-        results = await retriever.search_documents(search_query, top_k=10)
-        return fmt.format_doc_list(
-            [
-                fmt.ContentsWithFrontmatter(
-                    title=os.path.basename(item.metadata["file_path"]),
-                    contents=item.page_content,
-                    frontmatter=None,
-                )
-                for item in results
-            ]
-        ), results
+        results = await retriever.search_chunks(search_query, top_k=10, filters=None)
+        return fmt.format_doc_list(results), results
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to search sample vault")

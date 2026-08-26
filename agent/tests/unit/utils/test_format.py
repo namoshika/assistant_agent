@@ -3,78 +3,69 @@ from langchain_core.documents import Document
 import assistant_agent.utils.format as fmt
 
 
-def test_format_doc_ids_01():
-    """Document リストから document_id と path の一覧文字列を返せるか確認.
-
-    観点1: 戻り値が文字列である
-    観点2: document_id と path が含まれ、page_content は含まれない
-    """
-    # 試験準備
-    docs = [
-        Document(
-            page_content="ノート本文",
-            id="doc-id-1",
-            metadata={"file_path": "notes/idea.md"},
-        ),
-        Document(
-            page_content="別のノート",
-            id="doc-id-2",
-            metadata={"file_path": "folder/meeting.md"},
-        ),
-    ]
-
-    # 試験実施
-    result = fmt.format_doc_ids(docs)
-
-    # 結果検証
-    # 観点1
-    assert isinstance(result, str)
-    # 観点2
-    assert "doc-id-1" in result
-    assert "doc-id-2" in result
-    assert "notes/idea.md" in result
-    assert "folder/meeting.md" in result
-    assert "ノート本文" not in result
-    assert "別のノート" not in result
-
-
 def test_format_doc_list_01():
-    """ContentsWithFrontmatter リストから整形済み文字列を返せるか確認.
+    """Document リストから整形済み文字列を返せるか確認.
 
     観点1: 戻り値が文字列である
-    観点2: title, contents, frontmatter のキー値, forward_links の id と basename が含まれる
-    観点3: forward_links なし（キー自体なし）でも正常に文字列を返す
+    観点2: 引数省略時、file_path の basename が表題として出力される
+    観点3: metadata から document_content_hash のみが除外され、他のキーは frontmatter に表示される
     """
     # 試験準備
-    doc_with_links = fmt.ContentsWithFrontmatter(
-        title="note.md",
-        contents="ノート本文",
-        frontmatter={
+    doc_with_meta = Document(
+        page_content="ノート本文",
+        metadata={
             "file_path": "folder/note.md",
             "tags": "YAML 日本語テキスト",
-            "forward_links": {"linked-id-1": "linked1.md", "linked-id-2": "linked2.md"},
+            "document_content_hash": "internal-hash-should-not-leak",
         },
     )
-    doc_without_links = fmt.ContentsWithFrontmatter(
-        title="plain.md",
-        contents="リンクなし本文",
-        frontmatter={"file_path": "folder/plain.md"},
+    doc_without_meta = Document(
+        page_content="リンクなし本文", metadata={"file_path": "folder/plain.md"}
     )
 
     # 試験実施
-    result = fmt.format_doc_list([doc_with_links, doc_without_links])
+    result = fmt.format_doc_list([doc_with_meta, doc_without_meta])
 
     # 結果検証
     # 観点1
     assert isinstance(result, str)
     # 観点2
     assert "note.md" in result
+    # 観点3
     assert "ノート本文" in result
     assert "YAML 日本語テキスト" in result
     assert "folder/note.md" in result
-    assert "linked-id-1" in result
-    assert "linked-id-2" in result
-    assert "linked1.md" in result
-    assert "linked2.md" in result
-    # 観点3
+    assert "internal-hash-should-not-leak" not in result
     assert "リンクなし本文" in result
+
+
+def test_format_doc_list_02():
+    """format_doc_list に extract_title/extract_meta を渡した場合の観点を確認.
+
+    観点1: extract_title の戻り値が表題として使われる
+    観点2: extract_meta の戻り値が frontmatter として使われる
+    観点3: extract_meta が空文字列を返す場合、frontmatter ブロックが出力されない
+    観点4: document_content_hash のみの metadata に既定の extract_meta を使う場合、
+        除外後に空となり frontmatter ブロックが出力されない
+    """
+    # 試験準備
+    doc = Document(page_content="本文", metadata={"document_content_hash": "hash-only"})
+
+    # 試験実施
+    result_custom = fmt.format_doc_list(
+        [doc], extract_title=lambda doc: "カスタム表題", extract_meta=lambda doc: "custom: meta"
+    )
+    result_empty_meta = fmt.format_doc_list(
+        [doc], extract_title=lambda doc: "カスタム表題", extract_meta=lambda doc: ""
+    )
+    result_hash_only = fmt.format_doc_list([doc], extract_title=lambda doc: "カスタム表題")
+
+    # 結果検証
+    # 観点1
+    assert "カスタム表題" in result_custom
+    # 観点2
+    assert "custom: meta" in result_custom
+    # 観点3
+    assert "```yaml" not in result_empty_meta
+    # 観点4
+    assert "```yaml" not in result_hash_only
