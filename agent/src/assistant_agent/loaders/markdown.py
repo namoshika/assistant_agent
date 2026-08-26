@@ -32,14 +32,13 @@ class MarkdownLoader(BaseLoader):
         """Markdown ファイルを読み込み、フロントマターを metadata に取り込んで返す."""
         text = self._file.read_text(encoding="utf-8")
         raw_front_matter, body = self.split_front_matter(text)
-        meta: dict = dict(self._extra_metadata)
-        if raw_front_matter is not None:
-            fm: dict = yaml.safe_load(raw_front_matter) or {}
-            for k, v in fm.items():
-                meta[k] = v.isoformat() if isinstance(v, (datetime.date, datetime.datetime)) else v
+        fm: dict = yaml.safe_load(raw_front_matter) or {} if raw_front_matter is not None else {}
+        fm = {
+            k: v.isoformat() if isinstance(v, (datetime.date, datetime.datetime)) else v
+            for k, v in fm.items()
+        }
         resolved = self._file.resolve()
-        meta.setdefault("file_path", str(resolved))
-        meta.setdefault("file_name", resolved.name)
+        meta = self._extra_metadata | {"file_path": str(resolved), "file_name": resolved.name} | fm
         yield Document(id=path_to_document_id(str(resolved)), page_content=body, metadata=meta)
 
     @staticmethod
