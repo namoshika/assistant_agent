@@ -32,6 +32,11 @@ build-backend = "uv_build"
 [project.scripts]
 solbot = "assistant_agent.agent_bot:app"
 
+[project.optional-dependencies]
+dbx = [
+    "databricks-sdk>=0.120.0",
+]
+
 [tool.fastapi]
 entrypoint = "assistant_agent.agent_server:app"
 

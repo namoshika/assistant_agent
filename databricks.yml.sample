@@ -1,0 +1,70 @@
+bundle:
+  name: assistant_agent
+
+variables:
+  secret_scope_name: {}
+  # uv_path_mlflow_artifacts: { }
+  uc_volume: {}
+  uc_schema: {}
+
+resources:
+  apps:
+    # OpenAI Compatible Server
+    agent:
+      name: assistant-agent
+      source_code_path: agent
+      permissions:
+        - service_principal_name: ${resources.apps.chatbot.service_principal_client_id}
+          level: CAN_USE
+      resources:
+        - name: openai_api_key
+          secret:
+            scope: ${var.secret_scope_name}
+            key: bedrock_api_key
+            permission: READ
+        - name: gemini_api_key
+          secret:
+            scope: ${var.secret_scope_name}
+            key: gemini_api_key
+            permission: READ
+        - name: tavily_api_key
+          secret:
+            scope: ${var.secret_scope_name}
+            key: tavily_api_key
+            permission: READ
+        - name: experiment
+          experiment:
+            experiment_id: ${resources.experiments.agent_experiment.id}
+            permission: "CAN_EDIT"
+
+    # Open WebUI Server
+    chatbot:
+      name: assistant-chatbot
+      source_code_path: chatbot
+
+  experiments:
+    agent_experiment:
+      name: /Workspace/Users/${workspace.current_user.userName}/${bundle.name}_${bundle.target}
+      # artifact_location: ${var.uv_path_mlflow_artifacts}
+      permissions:
+        - {
+            level: CAN_EDIT,
+            service_principal_name: "${resources.apps.agent.service_principal_client_id}",
+          }
+        # - { level: CAN_READ, group_name: users }
+
+targets:
+  dev:
+    default: true
+    workspace:
+      host: ${WORKSPACE_URL}
+    variables:
+      secret_scope_name: assistant_agent
+      # uv_path_mlflow_artifacts: dbfs:/Volumes/workspace/default/namoshika-workspace/mlflow_artifacts
+      uc_volume: ${WORKSPACE_INPUT_VOLUMENAME}
+      uc_schema: ${WORKSPACE_CATALOG}
+    resources:
+      experiments:
+        agent_experiment:
+          name: /Workspace/Users/${workspace.current_user.userName}/${bundle.name}_${bundle.target}
+          # artifact_location: ${var.uv_path_mlflow_artifacts}
