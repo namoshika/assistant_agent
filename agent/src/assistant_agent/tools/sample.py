@@ -28,7 +28,7 @@ async def sample_search(
     search_query: str,
     runtime: ToolRuntime[SampleContext],
 ) -> tuple[str, Sequence[Document] | Exception]:
-    """Perform vector search on web pages saved in Local DB."""
+    """Perform vector search on Wikipedia pages saved in Local DB."""
     retriever = runtime.context["sample_retriever"]
     try:
         results = await retriever.search_chunks(search_query, top_k=10, filters=None)

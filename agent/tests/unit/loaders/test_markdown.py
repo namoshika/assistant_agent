@@ -2,8 +2,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from langchain_community.document_loaders import DirectoryLoader
-
+from assistant_agent.loaders.directory import load_directory
 from assistant_agent.loaders.markdown import MarkdownLoader
 
 VAULT_PATH = Path(__file__).parent.parent.parent / "data" / "vault"
@@ -17,7 +16,7 @@ def test_load_data_01():
            datetime 型の値は ISO 文字列に変換され、
            コンストラクタに渡した追加メタデータのキーも含まれること
     観点3: lazy_load() の結果と load() の結果が一致すること
-    観点4: DirectoryLoader の loader_cls として使用した際、
+    観点4: load_directory の loader_cls として使用した際、
            .md ファイル全件が取得され、file_path / file_name が Document.metadata に存在すること
     観点5: Document.id が file_path (絶対パス) から生成した UUID5 と一致すること
     """
@@ -50,12 +49,7 @@ def test_load_data_01():
     assert docs[0].metadata == docs_via_load[0].metadata
 
     # 観点4
-    dir_reader = DirectoryLoader(
-        str(VAULT_PATH),
-        glob="*.md",
-        loader_cls=MarkdownLoader,  # type: ignore[arg-type]
-    )
-    all_docs = dir_reader.load()
+    all_docs = load_directory(VAULT_PATH, glob="*.md", loader_cls=MarkdownLoader)
     assert len(all_docs) == 3
     for d in all_docs:
         assert "file_path" in d.metadata
