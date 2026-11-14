@@ -22,14 +22,14 @@ def test_chat_completions_01():
         # 結果検証 (観点1)
         assert models_resp.status_code == 200
         model_ids = {m["id"] for m in models_resp.json()["data"]}
-        assert "assistant_agent_v1" in model_ids
+        assert "assistant_sample" in model_ids
 
         # 観点2: 非ストリーミング
         # 試験実施
         resp = client.post(
             "/api/chat/completions",
             json={
-                "model": "assistant_agent_v1",
+                "model": "assistant_sample",
                 "messages": [{"role": "user", "content": "こんにちは"}],
             },
         )
@@ -38,7 +38,7 @@ def test_chat_completions_01():
         assert resp.status_code == 200
         body = resp.json()
         assert body["object"] == "chat.completion"
-        assert body["model"] == "assistant_agent_v1"
+        assert body["model"] == "assistant_sample"
         assert body["choices"][0]["message"]["role"] == "assistant"
         assert body["choices"][0]["message"]["content"]
 
@@ -47,7 +47,7 @@ def test_chat_completions_01():
         history_resp = client.post(
             "/api/chat/completions",
             json={
-                "model": "assistant_agent_v1",
+                "model": "assistant_sample",
                 "messages": [
                     {"role": "user", "content": "私の好きな色は青です。覚えておいてください。"},
                     {"role": "assistant", "content": "承知しました。"},
@@ -79,7 +79,7 @@ def test_chat_completions_stream_01():
             "POST",
             "/api/chat/completions",
             json={
-                "model": "assistant_agent_v1",
+                "model": "assistant_sample",
                 "messages": [{"role": "user", "content": "こんにちは"}],
                 "stream": True,
             },

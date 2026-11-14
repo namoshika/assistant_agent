@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
 from langchain_core.runnables.config import RunnableConfig
@@ -16,21 +15,6 @@ from assistant_agent.store import PostgresStoreConnector
 def thread_id() -> str:
     """テストごとに一意な thread_id."""
     return f"test-checkpoint-entity:{uuid.uuid4().hex[:8]}"
-
-
-@pytest.fixture(autouse=True)
-async def cleanup(pg_conn: PostgresStoreConnector) -> AsyncIterator[None]:
-    """テスト終了後、AsyncPostgresSaver.setup() が作成したテーブルを DROP する."""
-    yield
-    engine = pg_conn.get_engine()
-    async with engine.begin() as conn:
-        for table_name in (
-            "checkpoint_writes",
-            "checkpoint_blobs",
-            "checkpoints",
-            "checkpoint_migrations",
-        ):
-            await conn.execute(text(f"DROP TABLE IF EXISTS app.{table_name}"))
 
 
 class TestPostgresStoreConnector:
@@ -106,16 +90,19 @@ class TestPostgresStoreConnector:
         async with pg_conn.get_psycopg_pool() as pool:
             saver = AsyncPostgresSaver(conn=pool)
             await saver.setup()
-            await saver.aput(config, checkpoint, {}, {})
+            try:
+                await saver.aput(config, checkpoint, {}, {})
 
-        # 結果検証
-        # 観点1
-        async with AsyncSession(pg_conn.get_engine()) as session:
-            rows = (
-                await session.scalars(
-                    select(CheckpointEntity).where(CheckpointEntity.thread_id == thread_id)
-                )
-            ).all()
+                # 結果検証
+                # 観点1
+                async with AsyncSession(pg_conn.get_engine()) as session:
+                    rows = (
+                        await session.scalars(
+                            select(CheckpointEntity).where(CheckpointEntity.thread_id == thread_id)
+                        )
+                    ).all()
+            finally:
+                await saver.adelete_thread(thread_id)
         assert len(rows) == 1
         assert rows[0].thread_id == thread_id
         assert rows[0].checkpoint_id == checkpoint["id"]

@@ -1,4 +1,5 @@
 import hashlib
+import json
 from abc import abstractmethod
 from datetime import datetime
 
@@ -57,23 +58,30 @@ class VaultUtils:
         sa_engine: AsyncEngine,
         raw_entity: type[DocumentFields],
     ) -> None:
-        """テーブルを引数 documents の内容で洗い替えする."""
-        rows = [
-            {
-                "document_id": doc.id,
+        """テーブルを洗い替えし、本文・メタデータ・パスのハッシュを保存する."""
+        rows = []
+        for doc in documents:
+            data = {
                 "document_metadata": {
-                    key: doc.metadata[key]
-                    for key in doc.metadata
+                    key: value
+                    for key, value in doc.metadata.items()
                     if key not in ("file_path", "document_content_hash")
                 },
-                "document_content_hash": hashlib.sha256(doc.page_content.encode()).hexdigest(),
                 "content": doc.page_content,
                 "file_path": doc.metadata["file_path"],
             }
-            for doc in documents
-        ]
-        assert rows is not None
+            # DB と同じ JSON の文字列キーに揃えてから、キー順を固定する。
+            data = json.loads(json.dumps(data))
+            serialized = json.dumps(data, sort_keys=True)
+            rows.append(
+                {
+                    **data,
+                    "document_id": doc.id,
+                    "document_content_hash": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+                }
+            )
         async with AsyncSession(sa_engine) as session:
             await session.execute(delete(raw_entity))
-            await session.execute(insert(raw_entity), rows)
+            if rows:
+                await session.execute(insert(raw_entity), rows)
             await session.commit()

@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Sequence
 
 import mlflow
@@ -5,7 +6,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_postgres import PGEngine, PGVectorStore
 from langchain_text_splitters import TextSplitter
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 
@@ -112,56 +113,60 @@ class RetrieverBase:
         return [id_to_doc[doc_id] for doc_id in document_ids if doc_id in id_to_doc]
 
     async def sync_chunks(self) -> None:
-        """Vault テーブルと Chunk テーブルの差分のみを分割し、Chunk 層を更新.
-
-        doc 側と chunk 側を (document_id, document_content_hash) で突き合わせ、
-        再埋め込みが必要な doc 行（新規・変更）を抽出し、削除された doc に対応する
-        旧チャンクを除去してから、抽出行を分割・埋め込みする。
-        """
+        """差分を同期する。doc と chunk の照合には (document_id, document_content_hash) を使う."""
         await self.initialize()
         doc_entity = self._vault_entity
         chk_entity = self._chunk_entity
 
-        # doc 側: 同じ (document_id, hash) の chunk 行が無い = 新規または変更された doc 行
+        # 同じ (document_id, document_content_hash) の chunk がない doc を分割・埋め込みする。
         matching_chunk = (
             select(chk_entity.document_id)
-            .where(chk_entity.document_id == doc_entity.document_id)
-            .where(chk_entity.document_content_hash == doc_entity.document_content_hash)
+            .where(
+                chk_entity.document_id == doc_entity.document_id,
+                chk_entity.document_content_hash == doc_entity.document_content_hash,
+            )
             .correlate(doc_entity)
         )
-        diff_stmt = select(doc_entity).where(~matching_chunk.exists())
-
-        # chunk 側: 同じ (document_id, hash) の doc 行が無い = 削除すべき旧チャンク
+        # 同じ (document_id, document_content_hash) の doc がない chunk を削除する。
         matching_doc = (
             select(doc_entity.document_id)
-            .where(doc_entity.document_id == chk_entity.document_id)
-            .where(doc_entity.document_content_hash == chk_entity.document_content_hash)
+            .where(
+                doc_entity.document_id == chk_entity.document_id,
+                doc_entity.document_content_hash == chk_entity.document_content_hash,
+            )
             .correlate(chk_entity)
         )
-        delete_stmt = delete(chk_entity).where(~matching_doc.exists())
 
-        async with self._sa_engine.connect() as conn:
-            diff_rows = (await conn.execute(diff_stmt)).all()
-            await conn.execute(delete_stmt)
-            await conn.commit()
+        async with self._sa_engine.begin() as conn:
+            changed_docs = await conn.execute(select(doc_entity).where(~matching_chunk.exists()))
+            new_chunks = []
+            for row in changed_docs:
+                metadata = {
+                    key: value
+                    for key, value in (row.document_metadata or {}).items()
+                    if key not in self._chunk_excluded_metadata_keys
+                    and key not in {"document_id", "document_content_hash"}
+                } | {"file_path": row.file_path}
+                new_chunks.extend(
+                    {
+                        "langchain_id": uuid.uuid4(),
+                        "document_id": row.document_id,
+                        "document_content_hash": row.document_content_hash,
+                        "content": content,
+                        "langchain_metadata": metadata,
+                    }
+                    for content in self._splitter.split_text(row.content)
+                )
 
-        docs = [
-            Document(
-                id=row.document_id,
-                page_content=row.content,
-                metadata={
-                    "document_id": row.document_id,
-                    "document_content_hash": row.document_content_hash,
-                    "file_path": row.file_path,
-                    **{
-                        k: v
-                        for k, v in (row.document_metadata or {}).items()
-                        if k not in self._chunk_excluded_metadata_keys
-                    },
-                },
-            )
-            for row in diff_rows
-        ]
-
-        chunks = self._splitter.split_documents(docs)
-        await self._vector_store.aadd_documents(chunks)
+            await conn.execute(delete(chk_entity).where(~matching_doc.exists()))
+            if new_chunks:
+                embeddings = await self._embed_model.aembed_documents(
+                    [chunk["content"] for chunk in new_chunks]
+                )
+                await conn.execute(
+                    insert(chk_entity),
+                    [
+                        {**chunk, "embedding": embedding}
+                        for chunk, embedding in zip(new_chunks, embeddings, strict=True)
+                    ],
+                )

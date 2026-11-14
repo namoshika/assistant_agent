@@ -126,8 +126,8 @@ class DispatcherService:
         self._entity = dispatch_entity
         self._engine = sa_engine
 
-    async def setup(self) -> None:
-        """dispatch_entity のテーブルが存在しなければ作成し、期限切れの単発予定を削除する.
+    async def setup(self, agent_id: str) -> None:
+        """テーブルを作成し、起動するエージェントの期限切れ単発予定を削除する.
 
         プロセス起動時に呼ばれる想定。停止中に run_at を過ぎた単発予定が emit されず
         一括発火しないよう、テーブル作成後に削除する（繰り返し予定は対象外）。
@@ -138,7 +138,9 @@ class DispatcherService:
         async with AsyncSession(self._engine) as session:
             await session.execute(
                 delete(entity).where(
-                    entity.run_at <= datetime.now(UTC), entity.interval_seconds == self.ONE_SHOT
+                    entity.agent_id == agent_id,
+                    entity.run_at <= datetime.now(UTC),
+                    entity.interval_seconds == self.ONE_SHOT,
                 )
             )
             await session.commit()
@@ -146,7 +148,10 @@ class DispatcherService:
     async def invoke(
         self, agent_id: str, prompt: str, at: datetime, interval_seconds: int
     ) -> Dispatch:
-        """指定した次回発火時刻（at）で予定を登録し、登録した Dispatch を返す."""
+        """指定時刻の予定を登録する。interval_seconds は単発の -1 または正の秒数を受け付ける."""
+        if interval_seconds != self.ONE_SHOT and interval_seconds <= 0:
+            raise ValueError("interval_seconds must be -1 or a positive integer")
+
         dispatch_id = str(uuid.uuid7())
         async with AsyncSession(self._engine) as session:
             session.add(

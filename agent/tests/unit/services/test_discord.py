@@ -334,7 +334,7 @@ class TestDiscordService:
         """start()/stop() が接続開始・終了を制御することを確認.
 
         観点1: start() が client.start() を非同期タスクとして起動すること
-        観点2: stop() がそのタスクをキャンセルすること
+        観点2: stop() がそのタスクをキャンセルし、クライアントの終了処理が実行されること
         """
 
         # 試験準備
@@ -342,6 +342,7 @@ class TestDiscordService:
             await asyncio.sleep(3600)
 
         client = mocker.patch("discord.Client").return_value
+        client.is_closed.return_value = False
         service = DiscordService(token="dummy-token")
         client.start = AsyncMock(side_effect=_forever)
 
@@ -356,12 +357,12 @@ class TestDiscordService:
         task = service._task
 
         # 試験実施
-        service.stop()
-        await asyncio.sleep(0.01)
+        await service.stop()
 
         # 結果検証
         # 観点2
         assert task.cancelled()
+        client.__aexit__.assert_awaited_once()
 
     async def test_start_02(self, mocker: MockerFixture):
         """Token が未設定（None）のとき start() が RuntimeError を送出することを確認.
@@ -378,6 +379,26 @@ class TestDiscordService:
         with pytest.raises(RuntimeError):
             service.start()
         client.start.assert_not_called()
+
+    async def test_start_03(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture):
+        """Discord のログイン失敗がログに記録されることを確認.
+
+        観点1: 接続タスクで LoginFailure が発生すると、接続失敗と原因をログに残す
+        """
+        # 試験準備
+        client = mocker.patch("discord.Client").return_value
+        client.is_closed.return_value = False
+        client.start = AsyncMock(side_effect=discord.LoginFailure("ログイン失敗"))
+        service = DiscordService(token="dummy-token")
+
+        # 試験実施
+        service.start()
+        await asyncio.sleep(0)
+
+        # 結果検証
+        # 観点1
+        assert "Discord への接続に失敗しました。" in caplog.text
+        assert "LoginFailure: ログイン失敗" in caplog.text
 
     def test_list_channels_01(self, mocker: MockerFixture):
         """list_channels() がテキストチャンネルのみを対象に一覧を返すことを確認.
@@ -456,21 +477,3 @@ class TestDiscordChannel:
         assert "hello" in content
         assert isinstance(invocation["context"]["request_id"], str)  # pyright: ignore[reportTypedDictNotRequiredAccess]
         assert invocation["context"]["request_id"] != ""  # pyright: ignore[reportTypedDictNotRequiredAccess]
-
-    def test_start_01(self):
-        """start()/stop() が DiscordService への委譲のみであることを確認.
-
-        観点1: start()/stop() がそれぞれ service.start()/service.stop() を呼ぶこと
-        """
-        # 試験準備
-        service = MagicMock(spec=DiscordService)
-        channel = DiscordChannel(service=service)
-
-        # 試験実施
-        channel.start()
-        channel.stop()
-
-        # 結果検証
-        # 観点1
-        service.start.assert_called_once()
-        service.stop.assert_called_once()

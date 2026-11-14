@@ -25,10 +25,12 @@ async def discord_service() -> AsyncIterator[DiscordService]:
     # start() は asyncio.create_task() でタスクを積むだけで即座に返るため、
     # そのタスクへ実行機会を1度渡してから待つ（渡さないと discord.py 側の
     # 内部状態（_ready）が未初期化のまま RuntimeError になる）
-    await asyncio.sleep(0)
-    await asyncio.wait_for(service.wait_until_ready(), timeout=30)
-    yield service
-    service.stop()
+    try:
+        await asyncio.sleep(0)
+        await asyncio.wait_for(service.wait_until_ready(), timeout=30)
+        yield service
+    finally:
+        await service.stop()
 
 
 @pytest.fixture

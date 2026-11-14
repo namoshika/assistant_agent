@@ -11,7 +11,7 @@ import discord
 from langchain_core.messages import HumanMessage
 from langchain_core.prompts import PromptTemplate
 
-from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation
+from assistant_agent.utils.absclass import AgentInvocation, Emitter
 from assistant_agent.utils.context import ContextRegistry
 
 DISCORD_CHANNEL_TMPL = """\
@@ -191,13 +191,26 @@ class DiscordService:
             return
         if self._token is None:
             raise RuntimeError("AA_DISCORD_BOT_TOKEN が未設定のため Discord へ接続できません。")
-        self._task = asyncio.create_task(self._client.start(self._token))
+        if self._client.is_closed():
+            self._client.clear()
 
-    def stop(self) -> None:
-        """接続を終了する."""
-        if self._task is not None:
-            self._task.cancel()
-            self._task = None
+        async def _connect(token: str) -> None:
+            try:
+                async with self._client:
+                    await self._client.start(token)
+            except Exception:
+                logging.getLogger(__name__).exception("Discord への接続に失敗しました。")
+
+        self._task = asyncio.create_task(_connect(self._token))
+
+    async def stop(self) -> None:
+        """接続を停止し、Discord クライアントの終了処理を待つ."""
+        task = self._task
+        if task is None:
+            return
+        if not task.cancelling() and not self._client.is_closed():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def get_messages(self, channel_id: int, limit: int = 20) -> list[DiscordIncomingMessage]:
         """指定チャンネルの直近メッセージ一覧を取得する."""
@@ -270,22 +283,13 @@ def build(**_: Any) -> DiscordService:
     return DiscordService(token=token)
 
 
-class DiscordChannel(ActiveEmitter):
+class DiscordChannel(Emitter):
     """DiscordService の発信を Emitter として配線するクラス（discord.py 非依存）."""
 
     def __init__(self, service: DiscordService):
         """service（DiscordService）を受け取り、新着メッセージのハンドラを登録する."""
         super().__init__()
-        self._service = service
-        self._service.set_message_handler(self._on_message)
-
-    def start(self) -> None:
-        """DiscordService への接続開始を委譲する."""
-        self._service.start()
-
-    def stop(self) -> None:
-        """DiscordService への接続終了を委譲する."""
-        self._service.stop()
+        service.set_message_handler(self._on_message)
 
     def _on_message(self, message: DiscordIncomingMessage) -> None:
         """DiscordService から渡された新着メッセージを AgentInvocation にして emit する."""

@@ -1,5 +1,11 @@
+from collections import defaultdict
+
 import pytest
 from langchain_core.documents import Document
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from pytest_mock import MockerFixture
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
@@ -112,64 +118,48 @@ async def test_sync_chunks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
+    pg_entity_chk: type[postgres.ChunkFields],
     docs_base: list[Document],
 ):
-    """Vault テーブルと Chunk テーブルの差分同期ができるか確認 (追加・更新・削除).
+    """sync_chunks() が doc の差分を chunk テーブルへ反映することを確認.
 
-    操作対象外 Document (noise) を含む状態で各操作を実行し、
-    操作した Document のみが変化し noise が不変であるか確認。
-    document_content_hash は sync_docs 時に DB 側で算出される値のため、比較対象から除外する。
-
-    観点1: 追加後、target と noise が正しい全項目で取得できる
-    観点2: 更新後、target が新コンテンツで取得でき、noise は不変
-    観点3: 削除後、target が取得できなくなり、noise は不変
+    観点1: 各 doc が複数の chunk に分割され、メタデータが全 chunk に保存される
+    観点2: 一方の doc のメタデータだけを変更すると、その doc の chunk だけが置き換わる
+    観点3: 一方の doc を削除すると、その doc の chunk だけが消える
     """
     # 試験準備
-    raw_entity = pg_entity_smpl
-    noise_doc = docs_base[0]
-    target_doc = docs_base[1]
-    assert noise_doc.id is not None
-    assert target_doc.id is not None
+    engine = pg_conn.get_engine()
+    unchanged_doc, target_doc = docs_base[:2]
+    assert unchanged_doc.id and target_doc.id
 
-    # --- ステップ1: 追加 ---
-    await VaultUtils.sync_docs([noise_doc, target_doc], pg_conn.get_engine(), raw_entity)
-    await pg_retriever_base.sync_chunks()
+    # 試験実施
+    await _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
 
+    # 結果検証
     # 観点1
-    results = await pg_retriever_base.get_documents_by_ids([noise_doc.id, target_doc.id])
-    noise_result = next(r for r in results if r.id == noise_doc.id)
-    target_result = next(r for r in results if r.id == target_doc.id)
-    assert noise_result.page_content == noise_doc.page_content
-    assert _drop_hash(noise_result.metadata) == noise_doc.metadata
-    assert target_result.page_content == target_doc.page_content
-    assert _drop_hash(target_result.metadata) == target_doc.metadata
+    before = await _get_chunks(engine, pg_entity_chk)
+    assert before.keys() == {unchanged_doc.id, target_doc.id}
+    assert all(len(chunks) >= 2 for chunks in before.values())
+    assert all(m == unchanged_doc.metadata for m in before[unchanged_doc.id].values())
+    assert all(m == target_doc.metadata for m in before[target_doc.id].values())
 
-    # --- ステップ2: 更新 ---
-    updated_target = Document(
-        id=target_doc.id,
-        page_content=target_doc.page_content + " 更新版",
-        metadata=target_doc.metadata,
-    )
-    await VaultUtils.sync_docs([noise_doc, updated_target], pg_conn.get_engine(), raw_entity)
-    await pg_retriever_base.sync_chunks()
+    # 試験実施
+    target_doc.metadata["date"] = "2026-04-01T00:00:00"
+    await _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
 
+    # 結果検証
     # 観点2
-    target_result = (await pg_retriever_base.get_documents_by_ids([target_doc.id]))[0]
-    assert target_result.page_content == updated_target.page_content
-    assert _drop_hash(target_result.metadata) == updated_target.metadata
-    noise_result = (await pg_retriever_base.get_documents_by_ids([noise_doc.id]))[0]
-    assert noise_result.page_content == noise_doc.page_content
-    assert _drop_hash(noise_result.metadata) == noise_doc.metadata
+    after = await _get_chunks(engine, pg_entity_chk)
+    assert after[unchanged_doc.id] == before[unchanged_doc.id]
+    assert after[target_doc.id].keys().isdisjoint(before[target_doc.id])
+    assert all(m == target_doc.metadata for m in after[target_doc.id].values())
 
-    # --- ステップ3: 削除 ---
-    await VaultUtils.sync_docs([noise_doc], pg_conn.get_engine(), raw_entity)
-    await pg_retriever_base.sync_chunks()
+    # 試験実施
+    await _sync_all([unchanged_doc], engine, pg_entity_smpl, pg_retriever_base)
 
+    # 結果検証
     # 観点3
-    assert await pg_retriever_base.get_documents_by_ids([target_doc.id]) == []
-    noise_result = (await pg_retriever_base.get_documents_by_ids([noise_doc.id]))[0]
-    assert noise_result.page_content == noise_doc.page_content
-    assert _drop_hash(noise_result.metadata) == noise_doc.metadata
+    assert await _get_chunks(engine, pg_entity_chk) == {unchanged_doc.id: before[unchanged_doc.id]}
 
 
 @pytest.mark.integration
@@ -177,39 +167,48 @@ async def test_sync_chunks_02(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
+    pg_entity_chk: type[postgres.ChunkFields],
     docs_base: list[Document],
+    mocker: MockerFixture,
 ):
-    """sync_chunks がドキュメントを分割し、全チャンクへメタデータを伝播するか確認.
+    """sync_chunks() が途中で失敗しても、chunk テーブルが更新前の状態に保たれることを確認.
 
-    docs_base は pg_retriever_base の splitter (chunk_size=20) で複数チャンクに分割される。
-
-    観点1: 対象 doc の全チャンクの metadata に document_id, document_content_hash,
-        file_path が伝播する (一部でなく全件)
+    観点1: 埋め込みが失敗すると例外が送出され、更新前の chunk が削除されずに残る
     """
     # 試験準備
-    raw_entity = pg_entity_smpl
-    target_doc = docs_base[0]
-    assert target_doc.id is not None
-    await VaultUtils.sync_docs([target_doc], pg_conn.get_engine(), raw_entity)
-    await pg_retriever_base.sync_chunks()
-    raw_result = (await pg_retriever_base.get_documents_by_ids([target_doc.id]))[0]
-    expected_hash = raw_result.metadata["document_content_hash"]
-
-    # 試験実施
-    results = await pg_retriever_base.search_chunks(
-        target_doc.page_content[:20], top_k=100, filters=None
+    engine = pg_conn.get_engine()
+    docs = docs_base[:2]
+    await _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
+    before = await _get_chunks(engine, pg_entity_chk)
+    docs[1].page_content = "更新後の本文"
+    mocker.patch.object(
+        GoogleGenerativeAIEmbeddings, "aembed_documents", side_effect=RuntimeError("embed failed")
     )
-    target_chunks = [r for r in results if r.metadata.get("document_id") == target_doc.id]
 
-    # 結果検証
+    # 試験実施・結果検証
     # 観点1
-    assert len(target_chunks) >= 2
-    for chunk in target_chunks:
-        assert chunk.metadata["document_id"] == target_doc.id
-        assert chunk.metadata["document_content_hash"] == expected_hash
-        assert chunk.metadata["file_path"] == target_doc.metadata["file_path"]
+    with pytest.raises(RuntimeError, match="embed failed"):
+        await _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
+    assert await _get_chunks(engine, pg_entity_chk) == before
 
 
-def _drop_hash(metadata: dict) -> dict:
-    """比較用に document_content_hash（DB側で算出される値）を除いた metadata を返す."""
-    return {k: v for k, v in metadata.items() if k != "document_content_hash"}
+async def _sync_all(
+    docs: list[Document],
+    engine: AsyncEngine,
+    doc_entity: type[postgres.DocumentFields],
+    retriever: RetrieverBase,
+) -> None:
+    """ドキュメントの同期に続けて chunk の同期を行う."""
+    await VaultUtils.sync_docs(docs, engine, doc_entity)
+    await retriever.sync_chunks()
+
+
+async def _get_chunks(
+    engine: AsyncEngine, chunk_entity: type[postgres.ChunkFields]
+) -> dict[str, dict[str, dict | None]]:
+    """全 chunk を {document_id: {langchain_id: langchain_metadata}} の辞書で取得する."""
+    chunks: defaultdict[str, dict[str, dict | None]] = defaultdict(dict)
+    async with AsyncSession(engine) as session:
+        for row in await session.scalars(select(chunk_entity)):
+            chunks[row.document_id][row.langchain_id] = row.langchain_metadata
+    return dict(chunks)

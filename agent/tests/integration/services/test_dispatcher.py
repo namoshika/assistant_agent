@@ -18,6 +18,7 @@ async def test_invoke_01(
     観点2: interval_seconds に ONE_SHOT を指定した場合は単発予定として登録されること
     観点3: interval_seconds に正の値を指定すると、pop_dispatch() 後も削除されず繰り返し予定
         として残ること
+    観点4: interval_seconds が 0 または -1 未満の予定は登録されないこと
     """
     # 試験準備
     engine = pg_conn.get_engine()
@@ -49,6 +50,14 @@ async def test_invoke_01(
     await service2.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
     remaining = await service2.list_dispatch("agent-a")
     assert remaining[0].dispatch_id == repeat_dispatch.dispatch_id
+
+    # 観点4
+    for interval in (0, -2):
+        with pytest.raises(ValueError, match="interval_seconds"):
+            await service.invoke("agent-a", "invalid", at, interval)
+    assert [d.dispatch_id for d in await service.list_dispatch("agent-a")] == [
+        repeat_dispatch.dispatch_id
+    ]
 
 
 @pytest.mark.integration
@@ -289,6 +298,7 @@ async def test_setup_01(
     観点1: run_at が過去の単発予定は setup() 呼び出し後に list_dispatch() から消えること
     観点2: run_at が未来の単発予定は残ること
     観点3: run_at が過去の繰り返し予定は削除されず残ること
+    観点4: 他のエージェントの期限切れ単発予定は残ること
     """
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
@@ -307,8 +317,12 @@ async def test_setup_01(
     )
     repeat_dispatch = await service.invoke("agent-a", "repeat", now - timedelta(seconds=10), 5)
 
+    other_dispatch = await service.invoke(
+        "agent-b", "stale", now - timedelta(seconds=10), DispatcherService.ONE_SHOT
+    )
+
     # 試験実施
-    await service.setup()
+    await service.setup("agent-a")
 
     # 結果検証
     remaining_ids = {d.dispatch_id for d in await service.list_dispatch("agent-a")}
@@ -318,6 +332,8 @@ async def test_setup_01(
     assert future_dispatch.dispatch_id in remaining_ids
     # 観点3
     assert repeat_dispatch.dispatch_id in remaining_ids
+    # 観点4
+    assert await service.get_dispatch("agent-b", other_dispatch.dispatch_id) is not None
 
 
 @pytest.mark.integration

@@ -48,7 +48,7 @@ async def find_latest_thread_id(engine: AsyncEngine, agent_id: str) -> str | Non
     async with engine.connect() as conn:
         stmt = (
             select(CheckpointEntity.thread_id)
-            .where(CheckpointEntity.thread_id.startswith(f"{agent_id}:"))
+            .where(CheckpointEntity.thread_id.startswith(f"{agent_id}:", autoescape=True))
             .order_by(CheckpointEntity.thread_id.desc())
             .limit(1)
         )
@@ -103,7 +103,7 @@ async def init_harness(
         )
         await checkpointer.setup()
         await pg_store.setup()
-        await bot_ctx["dispatcher_service"].setup()
+        await bot_ctx["dispatcher_service"].setup(agent_id)
         await pg_store.start_ttl_sweeper()
 
         # エージェントを構築
@@ -125,7 +125,8 @@ async def init_harness(
             poll_interval_seconds=60.0,
             agent_ids=[agent_id],
         )
-        discord_channel = DiscordChannel(service=bot_ctx["discord_service"])
+        discord_service = bot_ctx["discord_service"]
+        discord_channel = DiscordChannel(service=discord_service)
         log_writer = workflow.LogWriter()
         workflow.MergePipe([dispatcher_channel, discord_channel], agent)
         workflow.BroadcastPipe(agent, [log_writer])
@@ -137,12 +138,12 @@ async def init_harness(
         try:
             agent.start()
             dispatcher_channel.start()
-            discord_channel.start()
+            discord_service.start()
             yield lc_agent, ctx | {"agent_id": agent_id}
         finally:
             agent.stop()
             dispatcher_channel.stop()
-            discord_channel.stop()
+            await discord_service.stop()
             await pg_store.stop_ttl_sweeper()
 
 

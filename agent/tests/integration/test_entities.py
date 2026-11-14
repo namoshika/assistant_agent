@@ -1,5 +1,3 @@
-import hashlib
-
 import pytest
 from langchain_core.documents import Document
 from sqlalchemy import MetaData, insert, select
@@ -87,6 +85,7 @@ class TestVaultUtils:
 
         観点1（1回目 sync）: raw に 3 件が正しく格納される
         観点2（2回目 sync）: A が更新され、C が削除され、B の内容が不変
+        観点3（3回目 sync）: B のメタデータのキー順だけを変えても B のハッシュが変わらない
         """
         # 試験準備
         raw_entity = pg_entity_obs
@@ -113,8 +112,7 @@ class TestVaultUtils:
             row = raw_rows[note.id]
             assert row.content == note.page_content
             assert row.file_path == note.metadata["file_path"]
-            expected_hash = hashlib.sha256(note.page_content.encode()).hexdigest()
-            assert row.document_content_hash == expected_hash
+        initial_hashes = {doc_id: row.document_content_hash for doc_id, row in raw_rows.items()}
 
         # 試験実施（2回目: C を削除、A を変更、B はそのまま）
         await VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
@@ -128,5 +126,22 @@ class TestVaultUtils:
         assert note_a.id is not None
         assert raw_rows[note_a.id].content == "changed content"
         assert note_c.id not in raw_rows
-        expected_hash = hashlib.sha256(b"changed content").hexdigest()
-        assert raw_rows[note_a.id].document_content_hash == expected_hash
+        assert raw_rows[note_a.id].document_content_hash != initial_hashes[note_a.id]
+        assert note_b.id is not None
+        assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]
+
+        # 試験実施（3回目: B のメタデータのキー順だけを逆にする）
+        note_b_reordered = Document(
+            id=note_b.id,
+            page_content=note_b.page_content,
+            metadata=dict(reversed(note_b.metadata.items())),
+        )
+        await VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
+
+        # 結果検証
+        # 観点3
+        async with AsyncSession(sa_engine) as session:
+            raw_rows = {
+                row.document_id: row for row in (await session.scalars(select(raw_entity))).all()
+            }
+        assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]
