@@ -5,8 +5,8 @@ from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import Engine, delete, select
+from sqlalchemy.orm import Session
 
 from assistant_agent.loaders.markdown import FRONT_MATTER_DELIMITER, MarkdownLoader
 from assistant_agent.services.dispatcher import Dispatch, DispatcherService
@@ -31,7 +31,7 @@ class _DispatchFrontMatter(BaseModel):
 class DispatcherMaintenance:
     """Dispatch を Markdown ファイルへ書き出し・取り込みする保守処理."""
 
-    def __init__(self, dispatch_entity: type, sa_engine: AsyncEngine, root: Path) -> None:
+    def __init__(self, dispatch_entity: type, sa_engine: Engine, root: Path) -> None:
         """予約を dispatch_entity のテーブル（sa_engine 経由）で管理し、root 配下へ書き出す."""
         self._entity = dispatch_entity
         self._engine = sa_engine
@@ -75,11 +75,11 @@ class DispatcherMaintenance:
             run_at=front_matter.run_at,
         )
 
-    async def dump(self, agent_id: str) -> list[Path]:
+    def dump(self, agent_id: str) -> list[Path]:
         """指定 agent_id の予約を Markdown ファイルへ書き出し、書き出したパス一覧を返す."""
-        async with AsyncSession(self._engine) as session:
+        with Session(self._engine) as session:
             rows = (
-                await session.scalars(
+                session.scalars(
                     select(self._entity)
                     .where(self._entity.agent_id == agent_id)
                     .order_by(self._entity.dispatch_id)
@@ -101,7 +101,7 @@ class DispatcherMaintenance:
             paths.append(path)
         return paths
 
-    async def load(self, agent_id: str) -> list[Dispatch]:
+    def load(self, agent_id: str) -> list[Dispatch]:
         """指定 agent_id の予約を Markdown ファイルから読み、DB を洗い替える.
 
         ファイルが0件でも指定 agent_id の全予約削除として扱う。存在しない
@@ -121,8 +121,8 @@ class DispatcherMaintenance:
         if len(dispatch_ids) != len(set(dispatch_ids)):
             raise ValueError(f"duplicate dispatch_id in {agent_dir}")
 
-        async with AsyncSession(self._engine) as session:
-            await session.execute(delete(self._entity).where(self._entity.agent_id == agent_id))
+        with Session(self._engine) as session:
+            session.execute(delete(self._entity).where(self._entity.agent_id == agent_id))
             for dispatch in dispatches:
                 session.add(
                     self._entity(
@@ -133,5 +133,5 @@ class DispatcherMaintenance:
                         run_at=dispatch.run_at,
                     )
                 )
-            await session.commit()
+            session.commit()
         return dispatches

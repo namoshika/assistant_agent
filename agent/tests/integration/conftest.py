@@ -43,16 +43,14 @@ def setup() -> Iterator[None]:
 async def pg_conn() -> AsyncIterator[PostgresStoreConnector]:
     """PostgresStoreConnector (テストごとに生成).
 
-    AsyncEngine は asyncpg 接続がテスト単位のイベントループに紐づくため、
-    session scope で使い回すとテストをまたいだ際に
-    InterfaceError（イベントループ不整合）が発生する。そのため function scope とする。
+    テスト終了時に、そのテストが使った SQLAlchemy とベクトル検索の接続を解放する。
     """
     conn_str = os.environ.get("AA_PG_CONNECTION_STRING")
     if not conn_str:
         pytest.fail("AA_PG_CONNECTION_STRING が未設定のため失敗")
-    f = PostgresStoreConnector(conn_str)
-    yield f
-    await f.get_engine().dispose()
+    async with PostgresStoreConnector(conn_str) as connector:
+        connector.connect()
+        yield connector
 
 
 @pytest.fixture()
@@ -62,7 +60,7 @@ def test_id() -> str:
 
 
 @pytest.fixture()
-async def pg_entity_chk(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncIterator[type]:
+def pg_entity_chk(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
     """一意なテーブル名を持つチャンク Entity を生成しテーブルを作成する.
 
     テスト終了後に作成したテーブルを DROP する。
@@ -75,18 +73,15 @@ async def pg_entity_chk(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncI
         __tablename__ = f"{test_id}_vectors"
 
     engine = pg_conn.get_engine()
-    async with engine.connect() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.commit()
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestAppBase.metadata.create_all)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    _TestAppBase.metadata.create_all(engine)
     yield _TestChunkEntity
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestAppBase.metadata.drop_all)
+    _TestAppBase.metadata.drop_all(engine)
 
 
 @pytest.fixture()
-async def pg_entity_dispatch(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncIterator[type]:
+def pg_entity_dispatch(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
     """一意なテーブル名を持つ Dispatch Entity を生成しテーブルを作成する.
 
     テスト終了後に作成したテーブルを DROP する。
@@ -99,11 +94,9 @@ async def pg_entity_dispatch(pg_conn: PostgresStoreConnector, test_id: str) -> A
         __tablename__ = f"{test_id}_dispatches"
 
     engine = pg_conn.get_engine()
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestAppBase.metadata.create_all)
+    _TestAppBase.metadata.create_all(engine)
     yield _TestDispatchEntity
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestAppBase.metadata.drop_all)
+    _TestAppBase.metadata.drop_all(engine)
 
 
 @pytest.fixture()
@@ -122,7 +115,7 @@ def llm() -> BaseChatModel:
 
 
 @pytest.fixture()
-async def pg_entity_obs(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncIterator[type]:
+def pg_entity_obs(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
     """Vault テーブルの ORM エンティティクラスを生成しテーブルを作成する.
 
     テスト終了後に作成したテーブルを DROP する。
@@ -135,11 +128,9 @@ async def pg_entity_obs(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncI
     class _TestVaultRawEntity(_TestBase, postgres.ObsidianFields):
         __tablename__ = f"{test_id}_raw"
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.create_all)
+    _TestBase.metadata.create_all(engine)
     yield _TestVaultRawEntity
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.drop_all)
+    _TestBase.metadata.drop_all(engine)
 
 
 @pytest.fixture()
@@ -154,7 +145,7 @@ def pg_retriever_obs(
     if not api_key:
         pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
 
-    return ObsidianRetriever(
+    retriever = ObsidianRetriever(
         pg_conn,
         pg_entity_obs,
         pg_entity_chk,
@@ -164,10 +155,12 @@ def pg_retriever_obs(
             api_key=SecretStr(api_key),
         ),
     )
+    retriever.initialize()
+    return retriever
 
 
 @pytest.fixture()
-async def pg_entity_smpl(pg_conn: PostgresStoreConnector, test_id: str) -> AsyncIterator[type]:
+def pg_entity_smpl(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
     """サンプル用 Vault テーブルの ORM エンティティクラスを生成しテーブルを作成する.
 
     テスト終了後に作成したテーブルを DROP する。
@@ -180,11 +173,9 @@ async def pg_entity_smpl(pg_conn: PostgresStoreConnector, test_id: str) -> Async
     class _TestSampleEntity(_TestBase, postgres.DocumentFields):
         __tablename__ = f"{test_id}_raw"
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.create_all)
+    _TestBase.metadata.create_all(engine)
     yield _TestSampleEntity
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.drop_all)
+    _TestBase.metadata.drop_all(engine)
 
 
 @pytest.fixture()
@@ -199,7 +190,7 @@ def pg_retriever_base(
     if not api_key:
         pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
 
-    return RetrieverBase(
+    retriever = RetrieverBase(
         pg_conn,
         pg_entity_smpl,
         pg_entity_chk,
@@ -210,6 +201,8 @@ def pg_retriever_base(
         ),
         set(),
     )
+    retriever.initialize()
+    return retriever
 
 
 @pytest.fixture()

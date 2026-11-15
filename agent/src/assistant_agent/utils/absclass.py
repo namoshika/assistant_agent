@@ -1,19 +1,26 @@
 import abc
 from typing import Any, Required, TypedDict
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.runnables.config import RunnableConfig
+from langchain_core.vectorstores import VectorStore
 from langgraph.graph.state import CompiledStateGraph
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy import Engine
 
 from assistant_agent.utils.context import CommonContext
 
 
 class StoreConnector(abc.ABC):
-    """SQLAlchemy AsyncEngine を生成するファクトリ抽象クラス."""
+    """検索・取り込み用の同期エンジンとベクトルストアを提供する."""
 
     @abc.abstractmethod
-    def get_engine(self) -> AsyncEngine:
-        """SQLAlchemy AsyncEngine を生成する."""
+    def get_engine(self) -> Engine:
+        """同期 SQLAlchemy エンジンを返す."""
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def get_vector_store(self, entity: type, embedding: Embeddings) -> VectorStore:
+        """指定したテーブルを使うベクトルストアを返す."""
         raise NotImplementedError
 
 
@@ -21,7 +28,7 @@ class RolloverStrategy(abc.ABC):
     """thread_id の世代交代要否を判定し、必要なら実施する戦略の抽象クラス."""
 
     @abc.abstractmethod
-    async def invoke(
+    def invoke(
         self,
         lc_agent: CompiledStateGraph[Any, Any, Any, Any],
         agent_id: str,
@@ -74,9 +81,9 @@ class ActiveEmitter(Emitter):
 
 
 class AgentInvocation(TypedDict, total=False):
-    """Agent.ainvoke() へ `**invocation` でそのまま展開して渡せるキーワード引数の集合.
+    """CompiledStateGraph.invoke() へ `**invocation` でそのまま展開して渡せるキーワード引数の集合.
 
-    input, context 以外は stream_mode 等 ainvoke() が受け付ける任意のキーワード引数を、
+    input, context 以外は invoke() が受け付ける任意のキーワード引数を、
     既存の構築箇所を変更せず追加できる拡張の余地として残す。
     """
 

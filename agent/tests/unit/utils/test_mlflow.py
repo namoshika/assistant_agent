@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
@@ -100,15 +100,15 @@ class TestLangGraphResponsesAgent:
 
 
 class TestLangGraphChatAgent:
-    async def test_predict_01(self):
+    def test_predict_01(self):
         """推論 (同期) を正しく呼び出せるか確認.
 
-        観点1: ainvoke が正しい引数で呼び出される
+        観点1: invoke が正しい引数で呼び出される
         観点2: 最後の assistant メッセージのみが返ること
         """
         # 試験準備
         m_agent = MagicMock(spec=CompiledStateGraph)
-        m_agent.ainvoke = AsyncMock(
+        m_agent.invoke = MagicMock(
             return_value={
                 "messages": [
                     HumanMessage(content="hello", id="h-1"),
@@ -125,10 +125,10 @@ class TestLangGraphChatAgent:
         # 試験実施
         m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphChatAgent(m_agent, m_context)
-        result = await wrapper.predict_async(messages)
+        result = wrapper.predict(messages)
 
         # 観点1
-        m_agent.ainvoke.assert_called_once_with(
+        m_agent.invoke.assert_called_once_with(
             {"messages": [{"role": "user", "content": "hello"}]},
             {"recursion_limit": 100},
             context=m_context,
@@ -138,7 +138,7 @@ class TestLangGraphChatAgent:
         assert result.messages[0].role == "assistant"
         assert result.messages[0].content == "final response"
 
-    async def test_predict_stream_01(self):
+    def test_predict_stream_01(self):
         """推論 (ストリーム) を正しく呼び出せるか確認.
 
         観点1: stream_mode=["messages"] で呼び出される
@@ -147,16 +147,16 @@ class TestLangGraphChatAgent:
         """
         # 試験準備
         m_agent = MagicMock(spec=CompiledStateGraph)
-        m_agent.astream.return_value = self._make_messages_stream()
+        m_agent.stream.return_value = self._make_messages_stream()
         messages = [ChatAgentMessage(role="user", content="hello")]
 
         # 試験実施
         m_context = MagicMock(spec=CommonContext)
         wrapper = LangGraphChatAgent(m_agent, m_context)
-        chunks = [item async for item in wrapper.predict_stream_async(messages)]
+        chunks = list(wrapper.predict_stream(messages))
 
         # 観点1
-        m_agent.astream.assert_called_once_with(
+        m_agent.stream.assert_called_once_with(
             {"messages": [{"role": "user", "content": "hello"}]},
             {"recursion_limit": 100},
             stream_mode=["messages"],
@@ -168,13 +168,13 @@ class TestLangGraphChatAgent:
 
     @staticmethod
     def _make_messages_stream():
-        """ストリームモード messages 用のデータを返す非同期ジェネレータ."""
+        """ストリームモード messages 用のデータを返す同期ジェネレータ."""
         ai_chunk = AIMessageChunk(
             content=[{"type": "text", "text": "streaming text"}], id="chunk-1"
         )
         empty_chunk = AIMessageChunk(content=[], id="chunk-2")
 
-        async def _gen():
+        def _gen():
             yield ("messages", (ai_chunk, None))
             yield ("messages", (empty_chunk, None))
 

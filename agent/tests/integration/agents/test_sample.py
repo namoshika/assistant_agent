@@ -71,3 +71,4 @@ async def test_receive_01(module_name: str, llm: BaseChatModel) -> None:
         assert received.received[0]["input"]["messages"][-1].content
     finally:
         agent.stop()
+        await agent.wait_until_stopped()

@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -21,13 +21,12 @@ async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
         agent_wrapped = mlflow.LangGraphChatAgent(lc_agent, ctx)
 
         @endpoint.regist(model_id=f"assistant_{AGENT_MODULE}")
-        async def predict(req: ChatAgentRequest) -> ChatAgentResponse:
-            return await agent_wrapped.predict_async(req.messages)
+        def predict(req: ChatAgentRequest) -> ChatAgentResponse:
+            return agent_wrapped.predict(req.messages)
 
         @endpoint.regist_stream(model_id=f"assistant_{AGENT_MODULE}")
-        async def predict_stream(req: ChatAgentRequest) -> AsyncIterator[ChatAgentChunk]:
-            async for item in agent_wrapped.predict_stream_async(req.messages):
-                yield item
+        def predict_stream(req: ChatAgentRequest) -> Iterator[ChatAgentChunk]:
+            return agent_wrapped.predict_stream(req.messages)
 
         yield
 

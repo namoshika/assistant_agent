@@ -6,7 +6,7 @@ class CheckpointBase(DeclarativeBase):
     """app スキーマの既存テーブルへの読み書き用マッピングのみを提供する.
 
     langgraph-checkpoint-postgres が管理するテーブルのため、SELECT・DELETE で
-    実際に使う列のみを定義する（テーブル作成は AsyncPostgresSaver.setup() が担う。
+    実際に使う列のみを定義する（テーブル作成は PostgresSaver.setup() が担う。
     作成先スキーマは store.py の PostgresStoreConnector.get_psycopg_pool() が
     search_path を app へ固定することで決まる）。
     """

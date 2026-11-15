@@ -3,25 +3,25 @@ import logging
 import os
 import sys
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
 import mlflow
 import typer
 from langchain.chat_models import init_chat_model
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import TTLConfig
-from langgraph.store.postgres.aio import AsyncPostgresStore
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine
+from langgraph.store.postgres import PostgresStore
+from sqlalchemy import Engine, select
 
 import assistant_agent.services  # noqa: F401  登録発火（ContextRegistry へ factory を登録）
 from assistant_agent import agents
 from assistant_agent.entities.checkpoint import CheckpointEntity
 from assistant_agent.services.discord import DiscordChannel, DiscordService
 from assistant_agent.services.dispatcher import DispatcherChannel, DispatcherService
+from assistant_agent.services.obsidian import ObsidianRetriever
 from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils import context, workflow
 
@@ -37,22 +37,23 @@ class AgentBotContext(TypedDict):
 
     discord_service: DiscordService
     dispatcher_service: DispatcherService
+    obsidian_retriever: ObsidianRetriever
 
 
-async def find_latest_thread_id(engine: AsyncEngine, agent_id: str) -> str | None:
+def find_latest_thread_id(engine: Engine, agent_id: str) -> str | None:
     """Checkpoints から agent_id に属する thread_id を降順（uuid7 は時刻順）で1件取得する.
 
     プロセス再起動時に直前の thread_id から再開させるための補助。
     thread_id が f"{agent_id}:..." の形式で払い出されることが前提。
     """
-    async with engine.connect() as conn:
+    with engine.connect() as conn:
         stmt = (
             select(CheckpointEntity.thread_id)
             .where(CheckpointEntity.thread_id.startswith(f"{agent_id}:", autoescape=True))
             .order_by(CheckpointEntity.thread_id.desc())
             .limit(1)
         )
-        return (await conn.execute(stmt)).scalar()
+        return conn.scalar(stmt)
 
 
 @asynccontextmanager
@@ -86,14 +87,17 @@ async def init_harness(
     mlflow.gemini.autolog()  # pyright: ignore[reportPrivateImportUsage]
     mlflow.langchain.autolog(run_tracer_inline=True)  # pyright: ignore[reportPrivateImportUsage]
 
-    # コンテキスト構築
-    store_conn = PostgresStoreConnector(os.environ["AA_PG_CONNECTION_STRING"])
-    ctx = context.ContextRegistry.build(store_conn=store_conn)
-    bot_ctx = cast(AgentBotContext, ctx)
+    async with AsyncExitStack() as stack:
+        store_conn = await stack.enter_async_context(
+            PostgresStoreConnector(os.environ["AA_PG_CONNECTION_STRING"])
+        )
+        store_conn.connect()
+        ctx = context.ContextRegistry.build(store_conn=store_conn)
+        bot_ctx = cast(AgentBotContext, ctx)
 
-    async with store_conn.get_psycopg_pool() as pool:
-        checkpointer = AsyncPostgresSaver(conn=pool)
-        pg_store = AsyncPostgresStore(
+        pool = stack.enter_context(store_conn.get_psycopg_pool())
+        checkpointer = PostgresSaver(conn=pool)
+        pg_store = PostgresStore(
             conn=pool,
             ttl=TTLConfig(
                 default_ttl=STORE_TTL_DEFAULT_DAYS * 24 * 60,  # 分単位
@@ -101,10 +105,10 @@ async def init_harness(
                 sweep_interval_minutes=STORE_TTL_SWEEP_INTERVAL_MINUTES,
             ),
         )
-        await checkpointer.setup()
-        await pg_store.setup()
-        await bot_ctx["dispatcher_service"].setup(agent_id)
-        await pg_store.start_ttl_sweeper()
+        checkpointer.setup()
+        pg_store.setup()
+        bot_ctx["dispatcher_service"].setup(agent_id)
+        bot_ctx["obsidian_retriever"].initialize()
 
         # エージェントを構築
         # NOTE: langchain-openai の ChatOpenAI._resolve_model_profile() は model_name を
@@ -113,7 +117,7 @@ async def init_harness(
         # 接頭辞なしのモデル名で profile だけを解決し、明示的に渡すことで回避する。
         prf = init_chat_model("openai:gpt-5.6-luna", use_responses_api=True).profile
         llm = init_chat_model("openai:openai.gpt-5.6-luna", use_responses_api=True, profile=prf)
-        latest_thread_id = await find_latest_thread_id(store_conn.get_engine(), agent_id)
+        latest_thread_id = find_latest_thread_id(store_conn.get_engine(), agent_id)
         agent = agents.get_agent(
             module_name, agent_id, latest_thread_id, llm, ctx, checkpointer, pg_store
         )
@@ -135,16 +139,17 @@ async def init_harness(
         logger.info(
             f"Start Assistant Agent Loop (agent_id: {agent_id}, thread_id: {latest_thread_id})"
         )
-        try:
-            agent.start()
-            dispatcher_channel.start()
-            discord_service.start()
-            yield lc_agent, ctx | {"agent_id": agent_id}
-        finally:
-            agent.stop()
-            dispatcher_channel.stop()
-            await discord_service.stop()
-            await pg_store.stop_ttl_sweeper()
+        # 実行中の推論が Discord と DB を使い終わってから、各接続を閉じる。
+        stack.callback(pg_store.stop_ttl_sweeper)
+        stack.push_async_callback(discord_service.stop)
+        stack.push_async_callback(agent.wait_until_stopped)
+        stack.callback(agent.stop)
+        stack.callback(dispatcher_channel.stop)
+        pg_store.start_ttl_sweeper()
+        discord_service.start()
+        agent.start()
+        dispatcher_channel.start()
+        yield lc_agent, ctx | {"agent_id": agent_id}
 
 
 async def _amain(module_name: str = "sample", agent_id: str | None = None) -> None:

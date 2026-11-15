@@ -8,9 +8,7 @@ from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.mark.integration
-async def test_invoke_01(
-    pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
-):
+def test_invoke_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]):
     """invoke() で登録した予定が指定日時の前後で pop_dispatch() の対象になることを確認.
 
     観点1: 指定日時より前の pop_dispatch() には含まれず、指定日時以降の pop_dispatch() には
@@ -27,13 +25,13 @@ async def test_invoke_01(
     at = now + timedelta(seconds=10)
 
     # 試験実施
-    dispatch = await service.invoke("agent-a", "test", at, DispatcherService.ONE_SHOT)
+    dispatch = service.invoke("agent-a", "test", at, DispatcherService.ONE_SHOT)
 
     # 結果検証
     # 観点1
     assert isinstance(dispatch, Dispatch)
-    assert await service.pop_dispatch(now, ["agent-a"]) == []
-    due = await service.pop_dispatch(now + timedelta(seconds=11), ["agent-a"])
+    assert service.pop_dispatch(now, ["agent-a"]) == []
+    due = service.pop_dispatch(now + timedelta(seconds=11), ["agent-a"])
     assert len(due) == 1
     assert due[0].dispatch_id == dispatch.dispatch_id
     # 観点2
@@ -43,25 +41,25 @@ async def test_invoke_01(
     service2 = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
 
     # 試験実施
-    repeat_dispatch = await service2.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
+    repeat_dispatch = service2.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
 
     # 結果検証
     # 観点3
-    await service2.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
-    remaining = await service2.list_dispatch("agent-a")
+    service2.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
+    remaining = service2.list_dispatch("agent-a")
     assert remaining[0].dispatch_id == repeat_dispatch.dispatch_id
 
     # 観点4
     for interval in (0, -2):
         with pytest.raises(ValueError, match="interval_seconds"):
-            await service.invoke("agent-a", "invalid", at, interval)
-    assert [d.dispatch_id for d in await service.list_dispatch("agent-a")] == [
+            service.invoke("agent-a", "invalid", at, interval)
+    assert [d.dispatch_id for d in service.list_dispatch("agent-a")] == [
         repeat_dispatch.dispatch_id
     ]
 
 
 @pytest.mark.integration
-async def test_cancel_dispatch_01(
+def test_cancel_dispatch_01(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """cancel_dispatch() の解除を確認.
@@ -74,28 +72,28 @@ async def test_cancel_dispatch_01(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    dispatch = await service.invoke(
+    dispatch = service.invoke(
         "agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT
     )
 
     # 試験実施・結果検証
     # 観点1
-    assert await service.cancel_dispatch("agent-a", "not-exist") is False
+    assert service.cancel_dispatch("agent-a", "not-exist") is False
 
     # 試験実施・結果検証
     # 観点2
-    assert await service.cancel_dispatch("agent-b", dispatch.dispatch_id) is False
-    remaining_ids = {d.dispatch_id for d in await service.list_dispatch("agent-a")}
+    assert service.cancel_dispatch("agent-b", dispatch.dispatch_id) is False
+    remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-a")}
     assert dispatch.dispatch_id in remaining_ids
 
     # 試験実施・結果検証
     # 観点1
-    assert await service.cancel_dispatch("agent-a", dispatch.dispatch_id) is True
-    assert await service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"]) == []
+    assert service.cancel_dispatch("agent-a", dispatch.dispatch_id) is True
+    assert service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"]) == []
 
 
 @pytest.mark.integration
-async def test_get_dispatch_01(
+def test_get_dispatch_01(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """get_dispatch() による予定1件の取得を確認.
@@ -107,7 +105,7 @@ async def test_get_dispatch_01(
     """
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
-    dispatch = await service.invoke(
+    dispatch = service.invoke(
         "agent-a",
         "test",
         datetime.now(UTC) + timedelta(seconds=10),
@@ -116,18 +114,18 @@ async def test_get_dispatch_01(
 
     # 試験実施・結果検証
     # 観点1
-    found = await service.get_dispatch("agent-a", dispatch.dispatch_id)
+    found = service.get_dispatch("agent-a", dispatch.dispatch_id)
     assert found == dispatch
 
     # 観点2
-    assert await service.get_dispatch("agent-a", "not-exist") is None
+    assert service.get_dispatch("agent-a", "not-exist") is None
 
     # 観点3
-    assert await service.get_dispatch("agent-b", dispatch.dispatch_id) is None
+    assert service.get_dispatch("agent-b", dispatch.dispatch_id) is None
 
 
 @pytest.mark.integration
-async def test_list_dispatch_01(
+def test_list_dispatch_01(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """list_dispatch() の取得を確認.
@@ -137,7 +135,7 @@ async def test_list_dispatch_01(
     """
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
-    dispatch = await service.invoke(
+    dispatch = service.invoke(
         "agent-a",
         "test",
         datetime.now(UTC) + timedelta(seconds=10),
@@ -146,13 +144,13 @@ async def test_list_dispatch_01(
 
     # 試験実施・結果検証
     # 観点1
-    assert [d.dispatch_id for d in await service.list_dispatch("agent-a")] == [dispatch.dispatch_id]
-    await service.cancel_dispatch("agent-a", dispatch.dispatch_id)
-    assert await service.list_dispatch("agent-a") == []
+    assert [d.dispatch_id for d in service.list_dispatch("agent-a")] == [dispatch.dispatch_id]
+    service.cancel_dispatch("agent-a", dispatch.dispatch_id)
+    assert service.list_dispatch("agent-a") == []
 
 
 @pytest.mark.integration
-async def test_list_dispatch_02(
+def test_list_dispatch_02(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """異なる agent_id で登録した予定同士が list_dispatch() で混ざらないことを確認.
@@ -163,13 +161,13 @@ async def test_list_dispatch_02(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    dispatch_a = await service.invoke(
+    dispatch_a = service.invoke(
         "agent-a",
         "test-a",
         now + timedelta(seconds=10),
         DispatcherService.ONE_SHOT,
     )
-    dispatch_b = await service.invoke(
+    dispatch_b = service.invoke(
         "agent-b",
         "test-b",
         now + timedelta(seconds=10),
@@ -177,8 +175,8 @@ async def test_list_dispatch_02(
     )
 
     # 試験実施
-    listed_a = await service.list_dispatch("agent-a")
-    listed_b = await service.list_dispatch("agent-b")
+    listed_a = service.list_dispatch("agent-a")
+    listed_b = service.list_dispatch("agent-b")
 
     # 結果検証
     # 観点1
@@ -187,7 +185,7 @@ async def test_list_dispatch_02(
 
 
 @pytest.mark.integration
-async def test_pop_dispatch_01(
+def test_pop_dispatch_01(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """pop_dispatch() の後始末（単発削除・繰り返し更新）を確認.
@@ -200,20 +198,20 @@ async def test_pop_dispatch_01(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    await service.invoke("agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT)
-    repeat_dispatch = await service.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
+    service.invoke("agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT)
+    repeat_dispatch = service.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
     fire_at = now + timedelta(seconds=2)
 
     # 試験実施
-    due = await service.pop_dispatch(fire_at, ["agent-a"])
+    due = service.pop_dispatch(fire_at, ["agent-a"])
 
     # 結果検証
     # 観点1
     assert len(due) == 2
-    assert await service.pop_dispatch(fire_at, ["agent-a"]) == []
+    assert service.pop_dispatch(fire_at, ["agent-a"]) == []
 
     # 観点2
-    remaining = await service.list_dispatch("agent-a")
+    remaining = service.list_dispatch("agent-a")
     assert len(remaining) == 1
     assert remaining[0].run_at > fire_at
 
@@ -224,7 +222,7 @@ async def test_pop_dispatch_01(
 
 
 @pytest.mark.integration
-async def test_pop_dispatch_02(
+def test_pop_dispatch_02(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """繰り返し予定の複数周期経過時の連続発火防止・累積ずれ防止を確認.
@@ -237,11 +235,11 @@ async def test_pop_dispatch_02(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    await service.invoke("agent-a", "test", now + timedelta(seconds=1), 2)
+    service.invoke("agent-a", "test", now + timedelta(seconds=1), 2)
     first_fire_at = now + timedelta(seconds=1)
 
     # 試験実施
-    due = await service.pop_dispatch(now + timedelta(seconds=10), ["agent-a"])
+    due = service.pop_dispatch(now + timedelta(seconds=10), ["agent-a"])
 
     # 結果検証
     # 観点1
@@ -249,12 +247,12 @@ async def test_pop_dispatch_02(
 
     # 観点2
     expected_next = first_fire_at + timedelta(seconds=2 * 5)
-    remaining = await service.list_dispatch("agent-a")
+    remaining = service.list_dispatch("agent-a")
     assert abs((remaining[0].run_at - expected_next).total_seconds()) < 1
 
 
 @pytest.mark.integration
-async def test_pop_dispatch_03(
+def test_pop_dispatch_03(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """pop_dispatch() が agent_ids で絞り込まれることを確認.
@@ -265,13 +263,13 @@ async def test_pop_dispatch_03(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    dispatch_a = await service.invoke(
+    dispatch_a = service.invoke(
         "agent-a",
         "test-a",
         now + timedelta(seconds=1),
         DispatcherService.ONE_SHOT,
     )
-    dispatch_b = await service.invoke(
+    dispatch_b = service.invoke(
         "agent-b",
         "test-b",
         now + timedelta(seconds=1),
@@ -279,20 +277,18 @@ async def test_pop_dispatch_03(
     )
 
     # 試験実施
-    due = await service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
+    due = service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
 
     # 結果検証
     # 観点1
     assert [d.dispatch_id for d in due] == [dispatch_a.dispatch_id]
     # 観点2
-    remaining_ids = {d.dispatch_id for d in await service.list_dispatch("agent-b")}
+    remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-b")}
     assert dispatch_b.dispatch_id in remaining_ids
 
 
 @pytest.mark.integration
-async def test_setup_01(
-    pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
-):
+def test_setup_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]):
     """setup() が期限切れの単発予定のみを削除することを確認.
 
     観点1: run_at が過去の単発予定は setup() 呼び出し後に list_dispatch() から消えること
@@ -303,29 +299,29 @@ async def test_setup_01(
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
     now = datetime.now(UTC)
-    stale_dispatch = await service.invoke(
+    stale_dispatch = service.invoke(
         "agent-a",
         "stale",
         now - timedelta(seconds=10),
         DispatcherService.ONE_SHOT,
     )
-    future_dispatch = await service.invoke(
+    future_dispatch = service.invoke(
         "agent-a",
         "future",
         now + timedelta(seconds=600),
         DispatcherService.ONE_SHOT,
     )
-    repeat_dispatch = await service.invoke("agent-a", "repeat", now - timedelta(seconds=10), 5)
+    repeat_dispatch = service.invoke("agent-a", "repeat", now - timedelta(seconds=10), 5)
 
-    other_dispatch = await service.invoke(
+    other_dispatch = service.invoke(
         "agent-b", "stale", now - timedelta(seconds=10), DispatcherService.ONE_SHOT
     )
 
     # 試験実施
-    await service.setup("agent-a")
+    service.setup("agent-a")
 
     # 結果検証
-    remaining_ids = {d.dispatch_id for d in await service.list_dispatch("agent-a")}
+    remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-a")}
     # 観点1
     assert stale_dispatch.dispatch_id not in remaining_ids
     # 観点2
@@ -333,11 +329,11 @@ async def test_setup_01(
     # 観点3
     assert repeat_dispatch.dispatch_id in remaining_ids
     # 観点4
-    assert await service.get_dispatch("agent-b", other_dispatch.dispatch_id) is not None
+    assert service.get_dispatch("agent-b", other_dispatch.dispatch_id) is not None
 
 
 @pytest.mark.integration
-async def test_persistence_01(
+def test_persistence_01(
     pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base.DispatchFields]
 ):
     """プロセス再起動を模した別インスタンスから、登録済みの予定を参照できることを確認（R2）.
@@ -349,13 +345,13 @@ async def test_persistence_01(
     engine = pg_conn.get_engine()
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
     now = datetime.now(UTC)
-    at_dispatch = await service.invoke(
+    at_dispatch = service.invoke(
         "agent-a",
         "test-at",
         now + timedelta(seconds=10),
         DispatcherService.ONE_SHOT,
     )
-    delay_dispatch = await service.invoke(
+    delay_dispatch = service.invoke(
         "agent-a",
         "test-delay",
         now + timedelta(seconds=1),
@@ -367,7 +363,7 @@ async def test_persistence_01(
 
     # 結果検証
     # 観点1
-    listed_ids = {d.dispatch_id for d in await restarted_service.list_dispatch("agent-a")}
+    listed_ids = {d.dispatch_id for d in restarted_service.list_dispatch("agent-a")}
     assert listed_ids == {at_dispatch.dispatch_id, delay_dispatch.dispatch_id}
-    due = await restarted_service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
+    due = restarted_service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
     assert [d.dispatch_id for d in due] == [delay_dispatch.dispatch_id]

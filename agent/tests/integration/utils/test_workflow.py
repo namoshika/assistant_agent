@@ -67,7 +67,7 @@ class TestDefaultRolloverStrategy:
         rollover_strategy = DefaultRolloverStrategy(llm, backend)
 
         old_config: RunnableConfig = {"configurable": {"thread_id": old_thread_id}}
-        await lc_agent.ainvoke(
+        lc_agent.invoke(
             {"messages": [HumanMessage(content="こんにちは、私の好きな食べ物はりんごです。")]},
             config=old_config,
         )
@@ -87,17 +87,21 @@ class TestDefaultRolloverStrategy:
 
         # 試験実施
         agent.start()
-        source.emit(
-            AgentInvocation(
-                input={"messages": [HumanMessage(content="私の好きな食べ物は何でしたか？")]},
-                context={},
+        try:
+            source.emit(
+                AgentInvocation(
+                    input={"messages": [HumanMessage(content="私の好きな食べ物は何でしたか？")]},
+                    context={},
+                )
             )
-        )
-        await asyncio.wait_for(received_event.wait(), timeout=30)
+            await asyncio.wait_for(received_event.wait(), timeout=30)
+        finally:
+            agent.stop()
+            await agent.wait_until_stopped()
 
         # 結果検証
         # 観点1
-        history = await backend.aread(f"/conversation_history/{old_thread_id}.md")
+        history = backend.read(f"/conversation_history/{old_thread_id}.md")
         assert history.file_data is not None
         assert "りんご" in history.file_data["content"]
         # 観点2
@@ -105,7 +109,7 @@ class TestDefaultRolloverStrategy:
         assert "りんご" in received.received[0]["input"]["messages"][-1].text.lower()
 
     @pytest.mark.integration
-    async def test_summarize_and_offload_01(self, llm: BaseChatModel) -> None:
+    def test_summarize_and_offload_01(self, llm: BaseChatModel) -> None:
         """実 LLM で旧 thread の会話を要約し、生ログを仮想ファイルシステムへ退避できることを確認.
 
         観点1: 生成された要約が HumanMessage として返り、要点（好きな食べ物）を含むこと
@@ -121,7 +125,7 @@ class TestDefaultRolloverStrategy:
         history_path = "/conversation_history/test-agent:test-thread.md"
 
         # 試験実施
-        summary_message = await DefaultRolloverStrategy.summarize_and_offload(
+        summary_message = DefaultRolloverStrategy.summarize_and_offload(
             messages, history_path, llm, backend
         )
 
@@ -129,6 +133,6 @@ class TestDefaultRolloverStrategy:
         # 観点1
         assert "apple" in summary_message.text.lower()
         # 観点2
-        history = await backend.aread(history_path)
+        history = backend.read(history_path)
         assert history.file_data is not None
         assert "りんご" in history.file_data["content"]

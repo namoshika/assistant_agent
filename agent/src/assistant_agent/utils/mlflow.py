@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Generator
+from collections.abc import Generator
 from typing import Any
 from uuid import uuid4
 
@@ -149,19 +149,9 @@ class LangGraphChatAgent(ChatAgent):
         context: ChatContext | None = None,
         custom_inputs: dict[str, Any] | None = None,
     ) -> ChatAgentResponse:
-        """空実装."""
-        raise NotImplementedError()
-
-    @mlflow.trace(span_type=SpanType.AGENT)
-    async def predict_async(
-        self,
-        messages: list[ChatAgentMessage],
-        context: ChatContext | None = None,
-        custom_inputs: dict[str, Any] | None = None,
-    ) -> ChatAgentResponse:
         """エージェントの推論結果を返す."""
         req = {"messages": self._convert_messages_to_dict(messages)}
-        res = await self.agent.ainvoke(req, {"recursion_limit": 100}, context=self.context)
+        res = self.agent.invoke(req, {"recursion_limit": 100}, context=self.context)
         assistant_msgs = []
         for item in res["messages"]:
             if isinstance(item, AIMessage):
@@ -178,26 +168,16 @@ class LangGraphChatAgent(ChatAgent):
                 assistant_msgs.append(ChatAgentMessage(id=item.id, **msg_dict))
         return ChatAgentResponse(messages=assistant_msgs[-1:])
 
-    @mlflow.trace(span_type=SpanType.AGENT)
+    @mlflow.trace(span_type=SpanType.AGENT, output_reducer=_output_reducer)
     def predict_stream(
         self,
         messages: list[ChatAgentMessage],
         context: ChatContext | None = None,
         custom_inputs: dict[str, Any] | None = None,
     ) -> Generator[ChatAgentChunk]:
-        """空実装."""
-        raise NotImplementedError()
-
-    @mlflow.trace(span_type=SpanType.AGENT, output_reducer=_output_reducer)
-    async def predict_stream_async(
-        self,
-        messages: list[ChatAgentMessage],
-        context: ChatContext | None = None,
-        custom_inputs: dict[str, Any] | None = None,
-    ) -> AsyncIterator[ChatAgentChunk]:
         """エージェントの推論結果 (Streaming) を返す."""
         request = {"messages": self._convert_messages_to_dict(messages)}
-        responses = self.agent.astream(
+        responses = self.agent.stream(
             request,
             {"recursion_limit": 100},
             # 暫定対処 (ADR-009):
@@ -208,7 +188,7 @@ class LangGraphChatAgent(ChatAgent):
             stream_mode=["messages"],
             context=self.context,
         )
-        async for mode, chunk in responses:
+        for mode, chunk in responses:
             if mode == "updates":
                 for node_data in chunk.values():  # pyright: ignore[reportAttributeAccessIssue]
                     if "messages" not in node_data:

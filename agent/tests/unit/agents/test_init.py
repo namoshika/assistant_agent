@@ -119,10 +119,10 @@ async def test_get_agent_03() -> None:
     assert thread_id.startswith("custom-id:")
 
 
-async def test_get_lc_agent_01() -> None:
+def test_get_lc_agent_01() -> None:
     """get_lc_agent() の CompiledStateGraph が応答し、agent_id が backend へ伝播することを確認.
 
-    観点1: sample モジュールを指定して得た CompiledStateGraph に ainvoke() で入力すると、
+    観点1: sample モジュールを指定して得た CompiledStateGraph に invoke() で入力すると、
         実グラフの応答が返ること
     観点2: agent_id 固有の backend ディレクトリ（build_backend() が作成する agent_{agent_id}）が
         用意されること
@@ -134,7 +134,7 @@ async def test_get_lc_agent_01() -> None:
 
     # 試験実施
     lc_agent = agents.get_lc_agent("sample", agent_id, llm, None, InMemoryStore())
-    result = await lc_agent.ainvoke({"messages": [HumanMessage(content="こんにちは。")]})
+    result = lc_agent.invoke({"messages": [HumanMessage(content="こんにちは。")]})
 
     # 結果検証
     # 観点1

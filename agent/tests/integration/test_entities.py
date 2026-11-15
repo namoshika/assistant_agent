@@ -1,8 +1,7 @@
 import pytest
 from langchain_core.documents import Document
-from sqlalchemy import MetaData, insert, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import Engine, MetaData, insert, select
+from sqlalchemy.orm import DeclarativeBase, Session
 
 from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
@@ -10,7 +9,7 @@ from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.fixture()
-async def pg_backlink_entity(pg_conn: PostgresStoreConnector):
+def pg_backlink_entity(pg_conn: PostgresStoreConnector):
     """PostgreSQL 用バックリンクフィルタ検証テーブル."""
     engine = pg_conn.get_engine()
 
@@ -20,17 +19,17 @@ async def pg_backlink_entity(pg_conn: PostgresStoreConnector):
     class _TestEntity(_TestBase, postgres.ObsidianFields):
         __tablename__ = "test_backlink_filter_pg"
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.create_all)
+    with engine.begin() as conn:
+        _TestBase.metadata.create_all(conn)
     yield _TestEntity, engine
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.drop_all)
+    with engine.begin() as conn:
+        _TestBase.metadata.drop_all(conn)
 
 
 class TestObsidianFields:
     @pytest.mark.integration
-    async def test_backlink_filter_01(
-        self, pg_backlink_entity: tuple[type[postgres.ObsidianFields], AsyncEngine]
+    def test_backlink_filter_01(
+        self, pg_backlink_entity: tuple[type[postgres.ObsidianFields], Engine]
     ):
         """postgres.DocumentFields.backlink_filter が forward_links でフィルタできること.
 
@@ -39,8 +38,8 @@ class TestObsidianFields:
         entity_cls, engine = pg_backlink_entity
 
         # 試験準備
-        async with AsyncSession(engine) as session:
-            await session.execute(
+        with Session(engine) as session:
+            session.execute(
                 insert(entity_cls),
                 [
                     {
@@ -59,12 +58,12 @@ class TestObsidianFields:
                     },
                 ],
             )
-            await session.commit()
+            session.commit()
 
         # 試験実施
-        async with AsyncSession(engine) as session:
-            rows = (
-                await session.scalars(select(entity_cls).where(entity_cls.backlink_filter("id-B")))
+        with Session(engine) as session:
+            rows = session.scalars(
+                select(entity_cls).where(entity_cls.backlink_filter("id-B"))
             ).all()
 
         # 結果検証
@@ -75,7 +74,7 @@ class TestObsidianFields:
 
 class TestVaultUtils:
     @pytest.mark.integration
-    async def test_sync_docs_01(
+    def test_sync_docs_01(
         self,
         pg_conn: PostgresStoreConnector,
         pg_entity_obs: type[postgres.DocumentFields],
@@ -98,14 +97,12 @@ class TestVaultUtils:
         )
 
         # 試験実施（1回目）
-        await VaultUtils.sync_docs([note_a, note_b, note_c], sa_engine, raw_entity)
+        VaultUtils.sync_docs([note_a, note_b, note_c], sa_engine, raw_entity)
 
         # 結果検証
         # 観点1
-        async with AsyncSession(sa_engine) as session:
-            raw_rows = {
-                row.document_id: row for row in (await session.scalars(select(raw_entity))).all()
-            }
+        with Session(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
         assert len(raw_rows) == 3
         for note in (note_a, note_b, note_c):
             assert note.id is not None
@@ -115,14 +112,12 @@ class TestVaultUtils:
         initial_hashes = {doc_id: row.document_content_hash for doc_id, row in raw_rows.items()}
 
         # 試験実施（2回目: C を削除、A を変更、B はそのまま）
-        await VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
+        VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
 
         # 結果検証
         # 観点2
-        async with AsyncSession(sa_engine) as session:
-            raw_rows = {
-                row.document_id: row for row in (await session.scalars(select(raw_entity))).all()
-            }
+        with Session(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
         assert note_a.id is not None
         assert raw_rows[note_a.id].content == "changed content"
         assert note_c.id not in raw_rows
@@ -136,12 +131,10 @@ class TestVaultUtils:
             page_content=note_b.page_content,
             metadata=dict(reversed(note_b.metadata.items())),
         )
-        await VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
+        VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
 
         # 結果検証
         # 観点3
-        async with AsyncSession(sa_engine) as session:
-            raw_rows = {
-                row.document_id: row for row in (await session.scalars(select(raw_entity))).all()
-            }
+        with Session(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
         assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]

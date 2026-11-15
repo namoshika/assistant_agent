@@ -1,7 +1,7 @@
 import asyncio
 import itertools
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 from assistant_agent.services.dispatcher import Dispatch, DispatcherChannel, DispatcherService
 from assistant_agent.utils.absclass import AgentInvocation, Receiver
@@ -57,7 +57,7 @@ class TestDispatcherChannel:
         """
         # 試験準備
         received = MagicMock(spec=Receiver)
-        service = AsyncMock(spec=DispatcherService)
+        service = MagicMock(spec=DispatcherService)
         dispatch = Dispatch(
             dispatch_id="dispatch-1",
             agent_id="agent-a",
@@ -98,7 +98,7 @@ class TestDispatcherChannel:
         """
         # 試験準備
         received = MagicMock(spec=Receiver)
-        service = AsyncMock(spec=DispatcherService)
+        service = MagicMock(spec=DispatcherService)
         dispatch = Dispatch(
             dispatch_id="dispatch-1",
             agent_id="agent-a",
@@ -137,7 +137,7 @@ class TestDispatcherChannel:
         # 試験準備
         received = MagicMock(spec=Receiver)
         received.on_received.side_effect = [RuntimeError("boom"), None]
-        service = AsyncMock(spec=DispatcherService)
+        service = MagicMock(spec=DispatcherService)
         dispatches = [
             Dispatch(
                 dispatch_id=f"dispatch-{i}",
@@ -173,7 +173,7 @@ class TestDispatcherChannel:
         """
         # 試験準備
         received = MagicMock(spec=Receiver)
-        service = AsyncMock(spec=DispatcherService)
+        service = MagicMock(spec=DispatcherService)
         dispatch = Dispatch(
             dispatch_id="dispatch-1",
             agent_id="agent-a",

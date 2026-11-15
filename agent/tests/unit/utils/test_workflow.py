@@ -1,21 +1,22 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import langchain.agents
 import pytest
 from deepagents.backends.store import StoreBackend
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables.config import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.memory import InMemoryStore
+from langgraph.types import GraphOutput
 from pytest_mock import MockerFixture
 
 from assistant_agent.utils.absclass import (
@@ -50,20 +51,8 @@ class _FakeChatModel(GenericFakeChatModel):
 
 
 class _NoopRolloverStrategy(RolloverStrategy):
-    async def invoke(self, lc_agent, agent_id, thread_id, config):
+    def invoke(self, lc_agent, agent_id, thread_id, config):
         return thread_id, config
-
-
-async def _astream_updates(
-    node_name: str, messages: list[AnyMessage]
-) -> AsyncIterator[dict[str, Any]]:
-    yield {"type": "updates", "ns": (), "data": {node_name: {"messages": messages}}}
-
-
-async def _astream_error(exc: Exception) -> AsyncIterator[dict[str, Any]]:
-    for _ in ():
-        yield {"type": "updates", "ns": (), "data": {}}
-    raise exc
 
 
 class TestBroadcastPipe:
@@ -210,8 +199,8 @@ class TestAgent:
             system_prompt="test",
         )
         lc_agent2 = MagicMock(spec=CompiledStateGraph)
-        lc_agent2.astream = MagicMock(
-            side_effect=lambda **_: _astream_updates("model", [AIMessage(content="reply2")])
+        lc_agent2.invoke = MagicMock(
+            return_value=GraphOutput(value={"messages": [AIMessage(content="reply2")]})
         )
         source = _DummyActiveEmitter()
         agent1 = Agent(
@@ -246,22 +235,22 @@ class TestAgent:
         result_invocation: AgentInvocation = received.on_received.call_args[0][0]
         assert result_invocation["input"]["messages"][-1].content == "reply2"
         # 観点2
-        _, kwargs = lc_agent2.astream.call_args
+        _, kwargs = lc_agent2.invoke.call_args
         assert kwargs["config"]["configurable"]["thread_id"] == fixed_thread_id
         assert kwargs["context"] == context | {"agent_id": "test-agent"}
 
     async def test_receive_03(self):
-        """入力の context がサービス群の context とマージされて astream() へ渡ることを確認.
+        """入力の context がサービス群の context とマージされて invoke() へ渡ることを確認.
 
-        観点1: 入力に context={"request_id": "xxx"} を含めて emit すると、astream() へ渡る
+        観点1: 入力に context={"request_id": "xxx"} を含めて emit すると、invoke() へ渡る
             context にサービス群の値、request_id、自身の agent_id が含まれること
         観点2: emit される応答の AgentInvocation["context"] に入力側の context がそのまま
             積まれること
         """
         # 試験準備
         lc_agent = MagicMock(spec=CompiledStateGraph)
-        lc_agent.astream = MagicMock(
-            side_effect=lambda **_: _astream_updates("model", [AIMessage(content="reply")])
+        lc_agent.invoke = MagicMock(
+            return_value=GraphOutput(value={"messages": [AIMessage(content="reply")]})
         )
         source = _DummyActiveEmitter()
         context: CommonContext = {"sample_retriever": "dummy"}  # pyright: ignore[reportAssignmentType]
@@ -288,7 +277,7 @@ class TestAgent:
 
         # 結果検証
         # 観点1
-        _, kwargs = lc_agent.astream.call_args
+        _, kwargs = lc_agent.invoke.call_args
         assert kwargs["context"] == {
             "sample_retriever": "dummy",
             "request_id": "req-1",
@@ -302,17 +291,17 @@ class TestAgent:
         """rollover_strategy を呼び出し、その戻り値の thread_id, config を使うことを確認.
 
         観点1: rollover_strategy が呼ばれること
-        観点2: rollover_strategy が返した新しい thread_id, config が astream() に使われること
+        観点2: rollover_strategy が返した新しい thread_id, config が invoke() に使われること
         """
         # 試験準備
         lc_agent = MagicMock(spec=CompiledStateGraph)
-        lc_agent.astream = MagicMock(
-            side_effect=lambda **_: _astream_updates("model", [AIMessage(content="reply")])
+        lc_agent.invoke = MagicMock(
+            return_value=GraphOutput(value={"messages": [AIMessage(content="reply")]})
         )
         new_thread_id = "test-agent:new-thread"
         new_config = {"configurable": {"thread_id": new_thread_id}}
         rollover_strategy = MagicMock(spec=RolloverStrategy)
-        rollover_strategy.invoke = AsyncMock(return_value=(new_thread_id, new_config))
+        rollover_strategy.invoke = MagicMock(return_value=(new_thread_id, new_config))
         source = _DummyActiveEmitter()
         agent = Agent(
             lc_agent,
@@ -323,27 +312,38 @@ class TestAgent:
         )
         BroadcastPipe(source, [agent])
         received = MagicMock(spec=Receiver)
+        responded = asyncio.Event()
+        received.on_received.side_effect = lambda _: responded.set()
         agent.receiver = received
 
         # 試験実施
         agent.start()
-        source.emit(AgentInvocation(input={"messages": [HumanMessage(content="hi")]}, context={}))
-        await asyncio.sleep(1)
+        message = HumanMessage(content="hi")
+        try:
+            source.emit(AgentInvocation(input={"messages": [message]}, context={}))
+            await asyncio.wait_for(responded.wait(), timeout=5)
+        finally:
+            agent.stop()
+            await agent.wait_until_stopped()
 
         # 結果検証
         # 観点1
-        rollover_strategy.invoke.assert_called_once()
-        call_args = rollover_strategy.invoke.call_args.args
-        assert call_args[0] is lc_agent
-        assert call_args[1] == "test-agent"
-        assert call_args[2] == fixed_thread_id
-        assert call_args[3] == {"configurable": {"thread_id": fixed_thread_id}}
+        rollover_strategy.invoke.assert_called_once_with(
+            lc_agent,
+            "test-agent",
+            fixed_thread_id,
+            {"configurable": {"thread_id": fixed_thread_id}},
+        )
         # 観点2
-        _, kwargs = lc_agent.astream.call_args
-        assert kwargs["config"] == new_config
+        lc_agent.invoke.assert_called_once_with(
+            input={"messages": [message]},
+            context={"agent_id": "test-agent"},
+            config=new_config,
+            version="v2",
+        )
 
     async def test_receive_05(self, caplog: pytest.LogCaptureFixture, fixed_thread_id: str):
-        """astream() 実行中に例外が発生しても _consume() が停止せず、エラー内容が emit されることを確認.
+        """invoke() 実行中に例外が発生しても _consume() が停止せず、エラー内容が emit されることを確認.
 
         観点1: 例外発生時、logger.error() でトレース情報が記録されること
         観点2: 例外発生時もエラー内容を積んだ AgentInvocation が context を引き継いだ状態で emit されること
@@ -351,10 +351,10 @@ class TestAgent:
         """  # noqa: E501
         # 試験準備
         lc_agent = MagicMock(spec=CompiledStateGraph)
-        lc_agent.astream = MagicMock(
+        lc_agent.invoke = MagicMock(
             side_effect=[
-                _astream_error(KeyError("NOT_FOUND_CONTEXT")),
-                _astream_updates("model", [AIMessage(content="reply after error")]),
+                KeyError("NOT_FOUND_CONTEXT"),
+                GraphOutput(value={"messages": [AIMessage(content="reply after error")]}),
             ]
         )
         source = _DummyActiveEmitter()
@@ -398,60 +398,79 @@ class TestAgent:
         assert result_invocation["input"]["messages"][-1].content == "reply after error"
 
     async def test_receive_06(self):
-        """astream() が context.timeout_seconds 以内に完了しない場合の挙動を確認.
+        """先行入力の処理が終わってから、次の入力を処理すること."""
+        # 試験準備
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        responded = asyncio.Event()
+        release = Event()
+        first_message = HumanMessage(content="最初の入力")
+        second_message = HumanMessage(content="次の入力")
 
-        観点1: AIMessage（エラー内容）が context を引き継いだ状態で emit されること
-        観点2: TIMEOUT_SECONDS_DEFAULT（300秒）ではなく context.timeout_seconds に指定した秒数でタイムアウトすること
-        """  # noqa: E501
-
-        async def _sleep_forever(**_: Any) -> AsyncIterator[dict[str, Any]]:
-            await asyncio.sleep(3600)
-            yield {"type": "updates", "ns": (), "data": {}}
+        def invoke(**kwargs):
+            if kwargs["input"]["messages"] == [first_message]:
+                loop.call_soon_threadsafe(entered.set)
+                assert release.wait(5)
+                return GraphOutput(value={"messages": [AIMessage(content="最初の応答")]})
+            return GraphOutput(value={"messages": [AIMessage(content="次の応答")]})
 
         lc_agent = MagicMock(spec=CompiledStateGraph)
-        lc_agent.astream = MagicMock(side_effect=_sleep_forever)
-        source = _DummyActiveEmitter()
-        agent = Agent(
-            lc_agent,
-            context={},
-            agent_id="test-agent",
-            thread_id=None,
-            rollover_strategy=_NoopRolloverStrategy(),
-        )
-        BroadcastPipe(source, [agent])
+        lc_agent.invoke.side_effect = invoke
+        agent = Agent(lc_agent, {}, "test-agent", None, _NoopRolloverStrategy())
         received = MagicMock(spec=Receiver)
+
+        def capture(_invocation):
+            if received.on_received.call_count == 2:
+                responded.set()
+
+        received.on_received.side_effect = capture
         agent.receiver = received
 
         # 試験実施
         agent.start()
-        source.emit(
-            AgentInvocation(
-                input={"messages": [HumanMessage(content="hi")]},
-                context={"request_id": "req-timeout", "timeout_seconds": 1},
+        try:
+            agent.on_received(
+                AgentInvocation(
+                    input={"messages": [first_message]},
+                    context={"request_id": "first"},
+                )
             )
-        )
-        await asyncio.sleep(3)
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            agent.on_received(
+                AgentInvocation(
+                    input={"messages": [second_message]},
+                    context={"request_id": "second"},
+                )
+            )
+            await asyncio.sleep(0)
+            received.on_received.assert_not_called()
+            lc_agent.invoke.assert_called_once()
+            release.set()
+            await asyncio.wait_for(responded.wait(), timeout=3)
+        finally:
+            release.set()
+            agent.stop()
+            await agent.wait_until_stopped()
 
         # 結果検証
-        # 観点1～2
-        received.on_received.assert_called_once()
-        result_invocation: AgentInvocation = received.on_received.call_args[0][0]
-        assert result_invocation["context"] == {"request_id": "req-timeout", "timeout_seconds": 1}
-        msg_out = result_invocation["input"]["messages"][-1]
-        assert isinstance(msg_out, AIMessage)
+        first, second = (call.args[0] for call in received.on_received.call_args_list)
+        assert first["context"]["request_id"] == "first"
+        assert first["input"]["messages"][-1].content == "最初の応答"
+        assert second["context"]["request_id"] == "second"
+        assert second["input"]["messages"][-1].content == "次の応答"
 
     async def test_receive_07(self):
         """受信した context["agent_id"] によるフィルタを確認.
 
-        観点1: context["agent_id"] が自身の agent_id と不一致の場合、astream() が呼ばれず
+        観点1: context["agent_id"] が自身の agent_id と不一致の場合、invoke() が呼ばれず
             応答も配信されないこと
         観点2: context["agent_id"] が自身の agent_id と一致する場合、従来どおり処理されること
         観点3: context に agent_id を含まない場合、従来どおり処理されること
         """
         # 試験準備
         lc_agent = MagicMock(spec=CompiledStateGraph)
-        lc_agent.astream = MagicMock(
-            side_effect=lambda **_: _astream_updates("model", [AIMessage(content="reply")])
+        lc_agent.invoke = MagicMock(
+            return_value=GraphOutput(value={"messages": [AIMessage(content="reply")]})
         )
         source = _DummyActiveEmitter()
         agent = Agent(
@@ -477,7 +496,7 @@ class TestAgent:
 
         # 結果検証
         # 観点1
-        lc_agent.astream.assert_not_called()
+        lc_agent.invoke.assert_not_called()
         received.on_received.assert_not_called()
 
         # 試験実施: 一致する agent_id
@@ -491,7 +510,7 @@ class TestAgent:
 
         # 結果検証
         # 観点2
-        lc_agent.astream.assert_called_once()
+        lc_agent.invoke.assert_called_once()
         received.on_received.assert_called_once()
 
         # 試験実施: agent_id を含まない
@@ -500,7 +519,7 @@ class TestAgent:
 
         # 結果検証
         # 観点3
-        assert lc_agent.astream.call_count == 2
+        assert lc_agent.invoke.call_count == 2
         assert received.on_received.call_count == 2
 
     async def test_start_01(self):
@@ -583,6 +602,43 @@ class TestAgent:
         # 観点3
         assert received1.on_received.call_count == 2
 
+    async def test_stop_01(self):
+        """停止時に実行中の呼び出しを待ち、キューに残った入力の処理を開始しないこと."""
+        # 試験準備
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = Event()
+
+        def invoke(**_):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+            return GraphOutput(value={"messages": [AIMessage(content="応答")]})
+
+        lc_agent = MagicMock(spec=CompiledStateGraph)
+        lc_agent.invoke.side_effect = invoke
+        agent = Agent(lc_agent, {}, "test-agent", None, _NoopRolloverStrategy())
+        request = AgentInvocation(input={"messages": [HumanMessage(content="入力")]}, context={})
+
+        # 試験実施
+        agent.start()
+        agent.on_received(request)
+        agent.on_received(request)
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            agent.stop()
+            stopped = asyncio.create_task(agent.wait_until_stopped())
+            await asyncio.sleep(0)
+            assert not stopped.done()
+            release.set()
+            await asyncio.wait_for(stopped, timeout=3)
+        finally:
+            release.set()
+            agent.stop()
+            await agent.wait_until_stopped()
+
+        # 結果検証
+        lc_agent.invoke.assert_called_once()
+
 
 class TestDefaultRolloverStrategy:
     def test_should_rollover_01(self, fixed_thread_id: str, old_thread_id: str):
@@ -600,7 +656,7 @@ class TestDefaultRolloverStrategy:
         # 観点3
         assert DefaultRolloverStrategy.should_rollover("not-a-valid-thread-id") is True
 
-    async def test_invoke_01(self, old_thread_id: str):
+    def test_invoke_01(self, old_thread_id: str):
         """ロールオーバー条件を満たすターンで thread_id 切替・要約差込・生ログ退避が行われるか確認.
 
         観点1: thread_id がロールオーバー前と異なる値へ切り替わること
@@ -619,13 +675,13 @@ class TestDefaultRolloverStrategy:
             model=llm, tools=[], system_prompt="test", checkpointer=InMemorySaver()
         )
         old_config: RunnableConfig = {"configurable": {"thread_id": old_thread_id}}
-        await lc_agent.aupdate_state(
+        lc_agent.update_state(
             old_config,
             {"messages": [HumanMessage(content="old question"), AIMessage(content="old answer")]},
         )
 
         # 試験実施
-        new_thread_id, new_config = await strategy.invoke(
+        new_thread_id, new_config = strategy.invoke(
             lc_agent, "test-agent", old_thread_id, old_config
         )
 
@@ -635,12 +691,12 @@ class TestDefaultRolloverStrategy:
         assert new_thread_id.startswith("test-agent:")
         assert new_config.get("configurable", {}).get("thread_id") == new_thread_id
         # 観点2
-        new_snapshot = await lc_agent.aget_state(new_config)
+        new_snapshot = lc_agent.get_state(new_config)
         summary_message = new_snapshot.values["messages"][0]
         assert isinstance(summary_message, HumanMessage)
         assert "summary text" in summary_message.content
         # 観点3
-        history = await backend.aread(f"/conversation_history/{old_thread_id}.md")
+        history = backend.read(f"/conversation_history/{old_thread_id}.md")
         assert history.file_data is not None
         assert "old question" in history.file_data["content"]
         assert "old answer" in history.file_data["content"]
@@ -650,7 +706,7 @@ class TestDefaultRolloverStrategy:
         recent_config: RunnableConfig = {"configurable": {"thread_id": recent_thread_id}}
 
         # 試験実施
-        result_thread_id, result_config = await strategy.invoke(
+        result_thread_id, result_config = strategy.invoke(
             lc_agent, "test-agent", recent_thread_id, recent_config
         )
 
@@ -658,10 +714,10 @@ class TestDefaultRolloverStrategy:
         # 観点4
         assert result_thread_id == recent_thread_id
         assert result_config == recent_config
-        recent_snapshot = await lc_agent.aget_state(recent_config)
+        recent_snapshot = lc_agent.get_state(recent_config)
         assert recent_snapshot.values == {}
 
-    async def test_invoke_02(self, old_thread_id: str):
+    def test_invoke_02(self, old_thread_id: str):
         """Messages が空の状態でロールオーバー条件を満たした場合、要約生成をスキップすることを確認.
 
         観点1: 新 thread の checkpoint に要約メッセージが差し込まれずに thread_id が切り替わること
@@ -678,36 +734,36 @@ class TestDefaultRolloverStrategy:
         old_config: RunnableConfig = {"configurable": {"thread_id": old_thread_id}}
 
         # 試験実施
-        new_thread_id, new_config = await strategy.invoke(
+        new_thread_id, new_config = strategy.invoke(
             lc_agent, "test-agent", old_thread_id, old_config
         )
 
         # 結果検証
         # 観点1
         assert new_thread_id != old_thread_id
-        new_snapshot = await lc_agent.aget_state(new_config)
+        new_snapshot = lc_agent.get_state(new_config)
         assert new_snapshot.values == {}
 
-    async def test_invoke_03(self, mocker: MockerFixture, old_thread_id: str):
+    def test_invoke_03(self, mocker: MockerFixture, old_thread_id: str):
         """要約生成が失敗しても thread_id の世代交代自体は継続することを確認.
 
         観点1: 要約生成が例外を送出しても新しい thread_id, config が返ること
         """
         # 試験準備
         backend = mocker.Mock(spec=StoreBackend)
-        backend.awrite = AsyncMock()
+        backend.write = MagicMock()
         llm = mocker.Mock(spec=BaseChatModel)
-        llm.ainvoke = AsyncMock(side_effect=RuntimeError("boom"))
+        llm.invoke = MagicMock(side_effect=RuntimeError("boom"))
         strategy = DefaultRolloverStrategy(llm, backend)
 
         old_messages = [HumanMessage(content="old question")]
         lc_agent = mocker.Mock(spec=CompiledStateGraph)
-        lc_agent.aget_state = AsyncMock(return_value=MagicMock(values={"messages": old_messages}))
-        lc_agent.aupdate_state = AsyncMock()
+        lc_agent.get_state = MagicMock(return_value=MagicMock(values={"messages": old_messages}))
+        lc_agent.update_state = MagicMock()
         old_config: RunnableConfig = {"configurable": {"thread_id": old_thread_id}}
 
         # 試験実施
-        new_thread_id, new_config = await strategy.invoke(
+        new_thread_id, new_config = strategy.invoke(
             lc_agent, "test-agent", old_thread_id, old_config
         )
 
@@ -715,9 +771,9 @@ class TestDefaultRolloverStrategy:
         # 観点1
         assert new_thread_id != old_thread_id
         assert new_config.get("configurable", {}).get("thread_id") == new_thread_id
-        lc_agent.aupdate_state.assert_not_called()
+        lc_agent.update_state.assert_not_called()
 
-    async def test_summarize_and_offload_01(self):
+    def test_summarize_and_offload_01(self):
         """旧 thread のメッセージを要約し、生ログを退避することを確認.
 
         観点1: backend へ history_path, 整形済みメッセージが退避され、read_file で参照できること
@@ -730,13 +786,13 @@ class TestDefaultRolloverStrategy:
         messages = [HumanMessage(content="question"), AIMessage(content="answer")]
 
         # 試験実施
-        result = await DefaultRolloverStrategy.summarize_and_offload(
+        result = DefaultRolloverStrategy.summarize_and_offload(
             messages, "/history/thread.md", llm, backend
         )
 
         # 結果検証
         # 観点1
-        history = await backend.aread("/history/thread.md")
+        history = backend.read("/history/thread.md")
         assert history.file_data is not None
         assert "question" in history.file_data["content"]
         assert "answer" in history.file_data["content"]

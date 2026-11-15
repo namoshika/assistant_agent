@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
 
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -16,7 +16,7 @@ class _FakeChatModel(GenericFakeChatModel):
         return self
 
 
-async def test_dispatcher_invoke_at_01():
+def test_dispatcher_invoke_at_01():
     """ツール dispatcher_invoke_at が DispatcherService.invoke() を正しい引数で呼ぶことを確認.
 
     観点1: agent_id、content、datetime を含む形で単発予定として invoke() が呼ばれること
@@ -24,7 +24,7 @@ async def test_dispatcher_invoke_at_01():
     観点3: naive datetime を渡した場合、JST とみなして UTC に変換した状態で invoke() が呼ばれること
     """
     # 試験準備
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     at_jst_naive = datetime(2026, 7, 30, 9, 0, 0, tzinfo=UTC).replace(tzinfo=None)
     expected_at_utc = datetime(2026, 7, 30, 0, 0, 0, tzinfo=UTC)
     m_service.invoke.return_value = Dispatch(
@@ -48,7 +48,7 @@ async def test_dispatcher_invoke_at_01():
     agent = _make_agent(ai_msg, tools.dispatcher_invoke_at)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="来週の9時に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -68,14 +68,14 @@ async def test_dispatcher_invoke_at_01():
     assert called_at == expected_at_utc
 
 
-async def test_dispatcher_invoke_at_02():
+def test_dispatcher_invoke_at_02():
     """不正な日時文字列を渡した場合、Pydantic の検証で弾かれることを確認.
 
     観点1（R017）: DispatcherService.invoke() が呼ばれず、ToolMessage がエラー内容を
       含んで返ること
     """
     # 試験準備
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -90,7 +90,7 @@ async def test_dispatcher_invoke_at_02():
     agent = _make_agent(ai_msg, tools.dispatcher_invoke_at)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="明日の9時に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -103,7 +103,7 @@ async def test_dispatcher_invoke_at_02():
     assert tool_message.status == "error"
 
 
-async def test_dispatcher_invoke_delay_01():
+def test_dispatcher_invoke_delay_01():
     """ツール dispatcher_invoke_delay が DispatcherService.invoke() を正しく呼ぶことを確認.
 
     観点1: agent_id、content とともに、delay_value, delay_unit から換算した at、
@@ -114,7 +114,7 @@ async def test_dispatcher_invoke_delay_01():
       呼ばれること
     """
     # 試験準備
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     m_service.invoke.return_value = Dispatch(
         dispatch_id="dispatch-1",
         agent_id="test-agent",
@@ -143,7 +143,7 @@ async def test_dispatcher_invoke_delay_01():
     before_call = datetime.now(UTC)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="5分後に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -177,7 +177,7 @@ async def test_dispatcher_invoke_delay_01():
     before_default_call = datetime.now(UTC)
 
     # 試験実施
-    result_default = await agent_default.ainvoke(
+    result_default = agent_default.invoke(
         {"messages": [HumanMessage(content="今すぐ伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -194,7 +194,7 @@ async def test_dispatcher_invoke_delay_01():
     assert "dispatch-1" in tool_message_default.content
 
 
-async def test_dispatcher_cancel_01():
+def test_dispatcher_cancel_01():
     """ツール dispatcher_cancel が DispatcherService.cancel_dispatch() を呼ぶことを確認.
 
     観点1: agent_id、dispatch_id とともに呼ばれること
@@ -202,7 +202,7 @@ async def test_dispatcher_cancel_01():
       （"Success"/"Failure"）として、artifact には bool そのものが返ること
     """
     # 試験準備
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     m_service.cancel_dispatch.return_value = True
     ai_msg = AIMessage(
         content="",
@@ -218,7 +218,7 @@ async def test_dispatcher_cancel_01():
     agent = _make_agent(ai_msg, tools.dispatcher_cancel)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="予定を消して")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -249,7 +249,7 @@ async def test_dispatcher_cancel_01():
     agent_missing = _make_agent(ai_msg_missing, tools.dispatcher_cancel)
 
     # 試験実施
-    result_missing = await agent_missing.ainvoke(
+    result_missing = agent_missing.invoke(
         {"messages": [HumanMessage(content="予定を消して")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -262,7 +262,7 @@ async def test_dispatcher_cancel_01():
     assert tool_message_missing.artifact is False
 
 
-async def test_dispatcher_get_01():
+def test_dispatcher_get_01():
     """ツール dispatcher_get が DispatcherService.get_dispatch() の結果を整形して返すことを確認.
 
     観点1: agent_id、dispatch_id とともに get_dispatch() が呼ばれ、結果の文字列表現が返ること
@@ -270,7 +270,7 @@ async def test_dispatcher_get_01():
     """
     # 試験準備
     long_content = "あ" * 150
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     m_service.get_dispatch.return_value = Dispatch(
         dispatch_id="dispatch-1",
         agent_id="test-agent",
@@ -292,7 +292,7 @@ async def test_dispatcher_get_01():
     agent = _make_agent(ai_msg, tools.dispatcher_get)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="dispatch-1 の予定を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -307,13 +307,13 @@ async def test_dispatcher_get_01():
     assert long_content in tool_message.content
 
 
-async def test_dispatcher_get_02():
+def test_dispatcher_get_02():
     """get_dispatch() が None を返す場合の挙動を確認.
 
     観点1: 見つからない旨を示す文字列が返り、例外が送出されないこと
     """
     # 試験準備
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     m_service.get_dispatch.return_value = None
     ai_msg = AIMessage(
         content="",
@@ -329,7 +329,7 @@ async def test_dispatcher_get_02():
     agent = _make_agent(ai_msg, tools.dispatcher_get)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="not-exist の予定を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -342,7 +342,7 @@ async def test_dispatcher_get_02():
     assert tool_message.content
 
 
-async def test_dispatcher_list_01():
+def test_dispatcher_list_01():
     """ツール dispatcher_list が DispatcherService.list_dispatch() の結果を整形して返すことを確認.
 
     観点1: agent_id とともに list_dispatch() が呼ばれ、結果が dispatch_id、繰り返し間隔、
@@ -355,7 +355,7 @@ async def test_dispatcher_list_01():
     """
     # 試験準備
     long_content = "あ" * 400
-    m_service = AsyncMock(spec=DispatcherService)
+    m_service = MagicMock(spec=DispatcherService)
     m_service.list_dispatch.return_value = [
         Dispatch(
             dispatch_id="dispatch-1",
@@ -379,7 +379,7 @@ async def test_dispatcher_list_01():
     agent = _make_agent(ai_msg, tools.dispatcher_list)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="予定一覧を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -412,7 +412,7 @@ async def test_dispatcher_list_01():
     agent_empty = _make_agent(ai_msg_empty, tools.dispatcher_list)
 
     # 試験実施
-    result_empty = await agent_empty.ainvoke(
+    result_empty = agent_empty.invoke(
         {"messages": [HumanMessage(content="予定一覧を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},

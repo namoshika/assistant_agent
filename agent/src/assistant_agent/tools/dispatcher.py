@@ -26,7 +26,7 @@ class DispatcherContext(TypedDict):
 
 
 @tool(response_format="content_and_artifact")
-async def dispatcher_invoke_at(
+def dispatcher_invoke_at(
     prompt: Annotated[str, Field(description=_PROMPT_DESCRIPTION)],
     at: Annotated[datetime, Field(description=_AT_DESCRIPTION)],
     runtime: ToolRuntime[DispatcherContext],
@@ -37,12 +37,12 @@ async def dispatcher_invoke_at(
     at = at.astimezone(UTC)
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatch = await service.invoke(agent_id, prompt, at, DispatcherService.ONE_SHOT)
+    dispatch = service.invoke(agent_id, prompt, at, DispatcherService.ONE_SHOT)
     return dispatch.to_str(False), dispatch
 
 
 @tool(response_format="content_and_artifact")
-async def dispatcher_invoke_delay(
+def dispatcher_invoke_delay(
     prompt: Annotated[str, Field(description=_PROMPT_DESCRIPTION)],
     runtime: ToolRuntime[DispatcherContext],
     delay_value: int = 10,
@@ -63,39 +63,39 @@ async def dispatcher_invoke_delay(
     )
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatch = await service.invoke(agent_id, prompt, at, interval_seconds)
+    dispatch = service.invoke(agent_id, prompt, at, interval_seconds)
     return dispatch.to_str(False), dispatch
 
 
 @tool(response_format="content_and_artifact")
-async def dispatcher_get(
+def dispatcher_get(
     dispatch_id: str, runtime: ToolRuntime[DispatcherContext]
 ) -> tuple[str, Dispatch | None]:
     """dispatch_id を指定して予定1件を取得する. メッセージ内容は全文を返す."""
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatch = await service.get_dispatch(agent_id, dispatch_id)
+    dispatch = service.get_dispatch(agent_id, dispatch_id)
     response = dispatch.to_str(True) if dispatch is not None else "(dispatch not found)"
     return response, dispatch
 
 
 @tool(response_format="content_and_artifact")
-async def dispatcher_cancel(
+def dispatcher_cancel(
     dispatch_id: str, runtime: ToolRuntime[DispatcherContext]
 ) -> tuple[str, bool]:
     """登録済みの予定を dispatch_id を指定して解除する."""
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    cancelled = await service.cancel_dispatch(agent_id, dispatch_id)
+    cancelled = service.cancel_dispatch(agent_id, dispatch_id)
     return "Success" if cancelled else "Failure", cancelled
 
 
 @tool(response_format="content_and_artifact")
-async def dispatcher_list(runtime: ToolRuntime[DispatcherContext]) -> tuple[str, list[Dispatch]]:
+def dispatcher_list(runtime: ToolRuntime[DispatcherContext]) -> tuple[str, list[Dispatch]]:
     """登録済みの予定一覧を取得する."""
     service = runtime.context["dispatcher_service"]
     agent_id = runtime.context["agent_id"]
-    dispatches = await service.list_dispatch(agent_id)
+    dispatches = service.list_dispatch(agent_id)
     response = "\n\n".join(d.to_str(False) for d in dispatches) if dispatches else "(no dispatches)"
     formatted = PromptTemplate.from_template(_RESPONSE_TMPL).format(
         title="Dispatcher list",

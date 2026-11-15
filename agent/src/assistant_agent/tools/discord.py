@@ -22,7 +22,7 @@ class GetMessagesInput(BaseModel):
 
 
 @tool(args_schema=GetMessagesInput, response_format="content_and_artifact")
-async def discord_get_messages(
+def discord_get_messages(
     channel_id: str,
     limit: int,
     runtime: ToolRuntime[DiscordContext],
@@ -37,7 +37,7 @@ async def discord_get_messages(
     """
     service = runtime.context["discord_service"]
     try:
-        messages = await service.get_messages(int(channel_id), limit)
+        messages = service.run_on_event_loop(service.get_messages, int(channel_id), limit)
         content = PromptTemplate.from_template(DISCORD_CHANNEL_TMPL).format(
             desc="指定した Discord チャネルの直近ポスト",
             guild_id=None,
@@ -52,7 +52,7 @@ async def discord_get_messages(
 
 
 @tool
-async def discord_send_message(
+def discord_send_message(
     channel_id: str,
     content: str,
     runtime: ToolRuntime[DiscordContext],
@@ -63,7 +63,9 @@ async def discord_send_message(
     """指定チャンネルへメッセージを投稿する. ※この関数を呼び出さない限り、テキスト出力はユーザーに届かない."""  # noqa: E501
     service = runtime.context["discord_service"]
     try:
-        await service.send_message(int(channel_id), content, suppress_embeds=suppress_embeds)
+        service.run_on_event_loop(
+            service.send_message, int(channel_id), content, suppress_embeds=suppress_embeds
+        )
         return "Message sent successfully."
     except Exception as ex:
         logger = logging.getLogger(__name__)
@@ -72,7 +74,7 @@ async def discord_send_message(
 
 
 @tool
-async def discord_mention_user(
+def discord_mention_user(
     channel_id: str,
     user_id: str,
     content: str,
@@ -88,8 +90,12 @@ async def discord_mention_user(
     """
     service = runtime.context["discord_service"]
     try:
-        await service.mention_user(
-            int(channel_id), int(user_id), content, suppress_embeds=suppress_embeds
+        service.run_on_event_loop(
+            service.mention_user,
+            int(channel_id),
+            int(user_id),
+            content,
+            suppress_embeds=suppress_embeds,
         )
         return "Message sent successfully."
     except Exception as ex:
@@ -99,7 +105,7 @@ async def discord_mention_user(
 
 
 @tool
-async def discord_reply_message(
+def discord_reply_message(
     channel_id: str,
     message_id: str,
     content: str,
@@ -111,8 +117,12 @@ async def discord_reply_message(
     """指定メッセージへ返信する."""
     service = runtime.context["discord_service"]
     try:
-        await service.reply_message(
-            int(channel_id), int(message_id), content, suppress_embeds=suppress_embeds
+        service.run_on_event_loop(
+            service.reply_message,
+            int(channel_id),
+            int(message_id),
+            content,
+            suppress_embeds=suppress_embeds,
         )
         return "Message sent successfully."
     except Exception as ex:

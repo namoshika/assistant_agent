@@ -21,7 +21,7 @@ class _FakeChatModel(GenericFakeChatModel):
 
 
 @pytest.mark.integration
-async def test_obsidian_vault_search_01(
+def test_obsidian_vault_search_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type,
@@ -35,8 +35,8 @@ async def test_obsidian_vault_search_01(
     """
     # 試験準備
     raw_entity = pg_entity_obs
-    await VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), raw_entity)
-    await pg_retriever_obs.sync_chunks()
+    VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), raw_entity)
+    pg_retriever_obs.sync_chunks()
 
     ai_msg = AIMessage(
         content="",
@@ -56,7 +56,7 @@ async def test_obsidian_vault_search_01(
     agent = _make_agent(ai_msg, tools.obsidian_vault_search)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="ノートを検索して")]},
         context={"obsidian_retriever": pg_retriever_obs},
     )
@@ -75,7 +75,7 @@ async def test_obsidian_vault_search_01(
 
 
 @pytest.mark.integration
-async def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
+def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
     """実際の LLM から obsidian_vault_search をフィルタなしで呼び出せるか確認.
 
     観点1: LLM が search_query のみで tool call を生成し
@@ -96,7 +96,7 @@ async def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
     )
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="エージェントのノートを1回検索し document_id を出す")]},
         context=cast(CommonContext, {"obsidian_retriever": m_store}),
     )
@@ -108,7 +108,7 @@ async def test_obsidian_vault_search_02(llm: BaseChatModel) -> None:
 
 
 @pytest.mark.integration
-async def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
+def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
     """実際の LLM から obsidian_vault_search をフィルタありで呼び出せるか確認.
 
     観点1: LLM が MetadataFilters を含む tool call を生成し
@@ -129,7 +129,7 @@ async def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
     )
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="2026/01 以降のノートを検索し、 document_id を出して")]},
         context=cast(CommonContext, {"obsidian_retriever": m_store}),
     )
@@ -144,7 +144,7 @@ async def test_obsidian_vault_search_03(llm: BaseChatModel) -> None:
 
 
 @pytest.mark.integration
-async def test_obsidian_vault_get_01(
+def test_obsidian_vault_get_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type,
@@ -158,7 +158,7 @@ async def test_obsidian_vault_get_01(
     """
     # 試験準備
     raw_entity = pg_entity_obs
-    await VaultUtils.sync_docs([docs_obs[0]], pg_conn.get_engine(), raw_entity)
+    VaultUtils.sync_docs([docs_obs[0]], pg_conn.get_engine(), raw_entity)
     doc_id = docs_obs[0].id
     ai_msg = AIMessage(
         content="",
@@ -174,7 +174,7 @@ async def test_obsidian_vault_get_01(
     agent = _make_agent(ai_msg, tools.obsidian_vault_get)
 
     # 試験実施
-    result = await agent.ainvoke(
+    result = agent.invoke(
         {"messages": [HumanMessage(content="ノートを取得して")]},
         context=cast(CommonContext, {"obsidian_retriever": pg_retriever_obs}),
     )
@@ -197,7 +197,7 @@ async def test_obsidian_vault_get_01(
         ],
     )
     agent = _make_agent(ai_msg2, tools.obsidian_vault_get)
-    result2 = await agent.ainvoke(
+    result2 = agent.invoke(
         {"messages": [HumanMessage(content="nonexistent.md を取得して")]},
         context=cast(CommonContext, {"obsidian_retriever": pg_retriever_obs}),
     )

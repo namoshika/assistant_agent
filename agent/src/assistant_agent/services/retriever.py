@@ -4,11 +4,9 @@ from collections.abc import Sequence
 import mlflow
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_postgres import PGEngine, PGVectorStore
 from langchain_text_splitters import TextSplitter
-from sqlalchemy import delete, insert, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import Engine, delete, insert, select
+from sqlalchemy.orm import Session
 
 from assistant_agent.entities import base
 from assistant_agent.utils.absclass import StoreConnector
@@ -28,6 +26,8 @@ class RetrieverBase:
     ):
         """Construct RetrieverBase.
 
+        利用前に initialize() を呼ぶ。
+
         Args:
             store_conn: ベクターストアを生成するファクトリ。
             vault_entity: Vault テーブルに対応する ORM エンティティクラス。
@@ -46,56 +46,35 @@ class RetrieverBase:
         self._splitter = splitter
         self._embed_model = embed_model
         self._chunk_excluded_metadata_keys = chunk_excluded_metadata_keys
-        self._initialized: bool = False
 
-    _sa_engine: AsyncEngine
+    _sa_engine: Engine
 
-    async def initialize(self) -> None:
-        """ストアを遅延初期化する。2回目以降の呼び出しはスキップ.
+    def initialize(self) -> None:
+        """チャンクテーブルの作成後、検索・取り込みを開始する前に呼ぶ.
 
         派生クラスでオーバーライドする場合は super().initialize() を呼び出すこと。
         """
-        if self._initialized:
-            return
-
-        assert issubclass(self._chunk_entity, DeclarativeBase)
-        assert self._chunk_entity.metadata.schema is not None
         self._sa_engine = self._store_conn.get_engine()
-        self._vector_store = await PGVectorStore.create(
-            PGEngine.from_engine(self._sa_engine),
-            self._embed_model,
-            self._chunk_entity.__tablename__,
-            self._chunk_entity.metadata.schema,
-            # 空リストは falsy 判定されるため、metadata_columns 自動認識を確実に発動させる目的で
-            # metadata_json_column（JSON 列としての扱いは変わらない）を明示的に指定する
-            ignore_metadata_columns=["langchain_metadata"],
+        self._vector_store = self._store_conn.get_vector_store(
+            self._chunk_entity, self._embed_model
         )
-        self._initialized = True
 
     @mlflow.trace(span_type="RETRIEVER")
-    async def search_chunks(
-        self, query: str, top_k: int, filters: dict | None
-    ) -> Sequence[Document]:
+    def search_chunks(self, query: str, top_k: int, filters: dict | None) -> Sequence[Document]:
         """チャンク類似検索結果をそのまま返す.
 
         返却する Document はチャンク（page_content 付き）であり、document_id の重複除去は
         行わない。metadata["document_id"] を手がかりに、必要なら get_documents_by_ids で
         元ドキュメント全文を取得できる。
         """
-        await self.initialize()
-        return await self._vector_store.asimilarity_search(query, k=top_k, filter=filters)
+        return self._vector_store.similarity_search(query, k=top_k, filter=filters)
 
     @mlflow.trace(span_type="RETRIEVER")
-    async def get_documents_by_ids(self, document_ids: Sequence[str]) -> Sequence[Document]:
+    def get_documents_by_ids(self, document_ids: Sequence[str]) -> Sequence[Document]:
         """document_id の完全一致する Document を取得する."""
-        await self.initialize()
-        async with AsyncSession(self._sa_engine) as session:
-            rows = (
-                await session.scalars(
-                    select(self._vault_entity).where(
-                        self._vault_entity.document_id.in_(document_ids)
-                    )
-                )
+        with Session(self._sa_engine) as session:
+            rows = session.scalars(
+                select(self._vault_entity).where(self._vault_entity.document_id.in_(document_ids))
             ).all()
 
         id_to_doc = {
@@ -112,9 +91,8 @@ class RetrieverBase:
         }
         return [id_to_doc[doc_id] for doc_id in document_ids if doc_id in id_to_doc]
 
-    async def sync_chunks(self) -> None:
+    def sync_chunks(self) -> None:
         """差分を同期する。doc と chunk の照合には (document_id, document_content_hash) を使う."""
-        await self.initialize()
         doc_entity = self._vault_entity
         chk_entity = self._chunk_entity
 
@@ -137,8 +115,8 @@ class RetrieverBase:
             .correlate(chk_entity)
         )
 
-        async with self._sa_engine.begin() as conn:
-            changed_docs = await conn.execute(select(doc_entity).where(~matching_chunk.exists()))
+        with self._sa_engine.begin() as conn:
+            changed_docs = conn.execute(select(doc_entity).where(~matching_chunk.exists()))
             new_chunks = []
             for row in changed_docs:
                 metadata = {
@@ -158,12 +136,12 @@ class RetrieverBase:
                     for content in self._splitter.split_text(row.content)
                 )
 
-            await conn.execute(delete(chk_entity).where(~matching_doc.exists()))
+            conn.execute(delete(chk_entity).where(~matching_doc.exists()))
             if new_chunks:
-                embeddings = await self._embed_model.aembed_documents(
+                embeddings = self._embed_model.embed_documents(
                     [chunk["content"] for chunk in new_chunks]
                 )
-                await conn.execute(
+                conn.execute(
                     insert(chk_entity),
                     [
                         {**chunk, "embedding": embedding}

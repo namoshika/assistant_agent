@@ -1,7 +1,7 @@
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Callable, Iterator
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -135,18 +135,14 @@ class ChatCompletion:
 
     def __init__(self) -> None:
         """Construct ChatCompletion."""
-        self._registered_funcs: dict[
-            str, Callable[[ChatAgentRequest], Awaitable[ChatAgentResponse]]
-        ] = {}
-        self._stream_funcs: dict[
-            str, Callable[[ChatAgentRequest], AsyncIterator[ChatAgentChunk]]
-        ] = {}
+        self._registered_funcs: dict[str, Callable[[ChatAgentRequest], ChatAgentResponse]] = {}
+        self._stream_funcs: dict[str, Callable[[ChatAgentRequest], Iterator[ChatAgentChunk]]] = {}
 
     def regist(self, model_id: str) -> Callable:
         """メソッドを Chat Completion API 呼び出し対象へ登録."""
 
         def _decorator(
-            func: Callable[[ChatAgentRequest], Awaitable[ChatAgentResponse]],
+            func: Callable[[ChatAgentRequest], ChatAgentResponse],
         ) -> Callable:
             self._registered_funcs[model_id] = func
             return func
@@ -157,14 +153,14 @@ class ChatCompletion:
         """メソッドをストリーミング Chat Completion API 呼び出し対象へ登録."""
 
         def _decorator(
-            func: Callable[[ChatAgentRequest], AsyncIterator[ChatAgentChunk]],
+            func: Callable[[ChatAgentRequest], Iterator[ChatAgentChunk]],
         ) -> Callable:
             self._stream_funcs[model_id] = func
             return func
 
         return _decorator
 
-    async def _invoke_handler(
+    def _invoke_handler(
         self, request: ChatCompletionRequest
     ) -> ChatCompletionResponse | StreamingResponse:
         messages = to_chat_agent_messages(request.messages)
@@ -176,14 +172,14 @@ class ChatCompletion:
             if stream_handler is None:
                 # ストリームハンドラ未登録時は同期フォールバック
                 return from_chat_agent_response(
-                    await self._registered_funcs[request.model](agent_request), request.model
+                    self._registered_funcs[request.model](agent_request), request.model
                 )
 
             chunk_id = f"chatcmpl-{uuid.uuid4().hex}"
             model_id = request.model
 
-            async def generate() -> AsyncIterator[str]:
-                async for chunk in stream_handler(agent_request):
+            def generate() -> Iterator[str]:
+                for chunk in stream_handler(agent_request):
                     yield from_chat_agent_chunk(chunk_id, chunk, model_id)
                 yield "data: [DONE]\n\n"
 
@@ -193,7 +189,7 @@ class ChatCompletion:
         if request.model not in self._registered_funcs:
             raise HTTPException(status_code=503, detail=f"model not registered: {request.model}")
         return from_chat_agent_response(
-            await self._registered_funcs[request.model](agent_request), request.model
+            self._registered_funcs[request.model](agent_request), request.model
         )
 
     def _list_models(self) -> ModelList:

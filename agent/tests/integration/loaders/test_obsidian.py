@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -12,9 +12,9 @@ from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.fixture()
-async def pg_vault_tables(
+def pg_vault_tables(
     pg_conn: PostgresStoreConnector,
-) -> AsyncIterator[type[postgres.DocumentFields]]:
+) -> Iterator[type[postgres.DocumentFields]]:
     """テスト専用の raw テーブルを作成し、テスト後に DROP する."""
     engine = pg_conn.get_engine()
     vault_name = f"test_{uuid.uuid4().hex[:8]}"
@@ -25,11 +25,9 @@ async def pg_vault_tables(
     class _TestRawEntity(_TestBase, postgres.DocumentFields):
         __tablename__ = f"{vault_name}_raw"
 
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.create_all)
+    _TestBase.metadata.create_all(engine)
     yield _TestRawEntity
-    async with engine.begin() as conn:
-        await conn.run_sync(_TestBase.metadata.drop_all)
+    _TestBase.metadata.drop_all(engine)
 
 
 @pytest.mark.integration
