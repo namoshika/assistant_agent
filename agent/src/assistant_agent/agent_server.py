@@ -1,9 +1,9 @@
 import os
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from mlflow.types.agent import ChatAgentChunk, ChatAgentRequest, ChatAgentResponse
+from mlflow.types.agent import ChatAgentRequest, ChatAgentResponse
 
 from assistant_agent import agent_bot
 from assistant_agent.utils import mlflow
@@ -17,16 +17,12 @@ OVERWRITE_AGENT_ID = os.getenv("AA_OVERWRITE_AGENT_ID")
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncGenerator[None]:
-    async with agent_bot.init_harness(AGENT_MODULE, OVERWRITE_AGENT_ID) as (lc_agent, ctx):
-        agent_wrapped = mlflow.LangGraphChatAgent(lc_agent, ctx)
+    async with agent_bot.init_harness(AGENT_MODULE, OVERWRITE_AGENT_ID) as agent:
+        agent_wrapped = mlflow.ChatAgentAdapter(agent)
 
         @endpoint.regist(model_id=f"assistant_{AGENT_MODULE}")
         def predict(req: ChatAgentRequest) -> ChatAgentResponse:
             return agent_wrapped.predict(req.messages)
-
-        @endpoint.regist_stream(model_id=f"assistant_{AGENT_MODULE}")
-        def predict_stream(req: ChatAgentRequest) -> Iterator[ChatAgentChunk]:
-            return agent_wrapped.predict_stream(req.messages)
 
         yield
 

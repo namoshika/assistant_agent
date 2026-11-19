@@ -1,138 +1,76 @@
-import asyncio
-import uuid
-from datetime import UTC, datetime, timedelta
+from collections.abc import Awaitable, Callable
 
-import langchain.agents
 import pytest
-from deepagents.backends.store import StoreBackend
+from langchain.agents import create_agent
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
-from langchain_core.runnables.config import RunnableConfig
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from langchain_core.messages import BaseMessage, HumanMessage
+from pytest_mock import MockerFixture
 
-from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation, Receiver
-from assistant_agent.utils.workflow import (
-    THREAD_ROLLOVER_INTERVAL_DAYS,
-    Agent,
-    BroadcastPipe,
-    DefaultRolloverStrategy,
-)
+from assistant_agent.services.history import HistoryService
+from assistant_agent.store import PostgresStoreConnector
+from assistant_agent.utils.workflow import Agent, HistoryCompressor, StatefulAgent
+
+_REPLY_TIMEOUT_SECONDS = 90
 
 
-class _DummyActiveEmitter(ActiveEmitter):
-    def start(self) -> None:
-        pass
-
-    def stop(self) -> None:
-        pass
-
-
-class _DummyReceiver(Receiver):
-    def __init__(self, event: asyncio.Event):
-        self.received: list[AgentInvocation] = []
-        self._event = event
-
-    def on_received(self, invocation: AgentInvocation) -> None:
-        self.received.append(invocation)
-        self._event.set()
-
-
-@pytest.fixture
-def old_thread_id() -> str:
-    """ロールオーバー対象と判定される（THREAD_ROLLOVER_INTERVAL_DAYS 以上前の）thread_id を返す."""
-    old_time = datetime.now(UTC) - timedelta(days=THREAD_ROLLOVER_INTERVAL_DAYS + 1)
-    old_ts_ms = int(old_time.timestamp() * 1000)
-    base_uuid = uuid.uuid7()
-    old_uuid_int = (base_uuid.int & ((1 << 80) - 1)) | (old_ts_ms << 80)
-    return f"sample:{uuid.UUID(int=old_uuid_int)}"
-
-
-class TestDefaultRolloverStrategy:
+class TestStatefulAgent:
     @pytest.mark.integration
-    async def test_invoke_01(self, llm: BaseChatModel, old_thread_id: str):
-        """Agent に組み込んだ状態で、ターン処理中に thread_id がロールオーバーすることを確認.
+    async def test_on_received_01(
+        self,
+        llm: BaseChatModel,
+        pg_conn: PostgresStoreConnector,
+        pg_entity_history: type,
+        mocker: MockerFixture,
+        receive_reply: Callable[[StatefulAgent, BaseMessage, float], Awaitable[BaseMessage]],
+    ) -> None:
+        """DB に保存した履歴を圧縮し、作り直した StatefulAgent が要約から会話を継続すること.
 
-        DefaultRolloverStrategy は Agent と結合して使うクラスのため、Agent 経由で確認する。
-
-        観点1: 旧 thread の会話内容の要約が store へ書き込まれること（read_file で参照できること）
-        観点2: ロールオーバー後の thread_id を含む config でグラフが呼ばれ、
-            旧 thread の要約が新 thread の messages へ引き継がれた状態で応答が生成されること
+        観点1: しきい値を超えると、要点を含む要約が load() の要約として返ること
+        観点2: 圧縮後のターンで、要約が Agent.invoke() へ渡る messages の先頭に含まれ、
+            実 LLM が応答すること
+        観点3: 同じ agent_id で作り直した StatefulAgent が、DB の履歴を引き継いで応答すること
         """
         # 試験準備
-        checkpointer = InMemorySaver()
-        store = InMemoryStore()
-        lc_agent = langchain.agents.create_agent(llm, checkpointer=checkpointer)
-        backend = StoreBackend(store=store, namespace=lambda _rt: ("sample", "filesystem"))
-        rollover_strategy = DefaultRolloverStrategy(llm, backend)
-
-        old_config: RunnableConfig = {"configurable": {"thread_id": old_thread_id}}
-        lc_agent.invoke(
-            {"messages": [HumanMessage(content="こんにちは、私の好きな食べ物はりんごです。")]},
-            config=old_config,
-        )
-
-        agent = Agent(
-            lc_agent,
-            context={},
-            agent_id="sample",
-            thread_id=old_thread_id,
-            rollover_strategy=rollover_strategy,
-        )
-        source = _DummyActiveEmitter()
-        BroadcastPipe(source, [agent])
-        received_event = asyncio.Event()
-        received = _DummyReceiver(received_event)
-        agent.receiver = received
+        engine = pg_conn.get_engine()
+        history = HistoryService(pg_entity_history, engine)
+        agent = Agent(create_agent(llm), {}, "sample")
+        stateful = StatefulAgent(agent, history, HistoryCompressor(llm), "sample")
+        always_compress = HistoryCompressor(llm, max_tokens=1, keep_tokens=25)
+        compacting = StatefulAgent(agent, history, always_compress, "sample")
 
         # 試験実施
-        agent.start()
-        try:
-            source.emit(
-                AgentInvocation(
-                    input={"messages": [HumanMessage(content="私の好きな食べ物は何でしたか？")]},
-                    context={},
-                )
-            )
-            await asyncio.wait_for(received_event.wait(), timeout=30)
-        finally:
-            agent.stop()
-            await agent.wait_until_stopped()
-
-        # 結果検証
-        # 観点1
-        history = backend.read(f"/conversation_history/{old_thread_id}.md")
-        assert history.file_data is not None
-        assert "りんご" in history.file_data["content"]
-        # 観点2
-        assert len(received.received) == 1
-        assert "りんご" in received.received[0]["input"]["messages"][-1].text.lower()
-
-    @pytest.mark.integration
-    def test_summarize_and_offload_01(self, llm: BaseChatModel) -> None:
-        """実 LLM で旧 thread の会話を要約し、生ログを仮想ファイルシステムへ退避できることを確認.
-
-        観点1: 生成された要約が HumanMessage として返り、要点（好きな食べ物）を含むこと
-        観点2: 生ログが history_path へ退避され、元の会話内容を含むこと
-        """
-        # 試験準備
-        store = InMemoryStore()
-        backend = StoreBackend(store=store, namespace=lambda _rt: ("test-agent", "filesystem"))
-        messages = [
-            HumanMessage(content="こんにちは、私の好きな食べ物はりんごです。"),
-            AIMessage(content="りんごがお好きなんですね、教えてくれてありがとうございます。"),
-        ]
-        history_path = "/conversation_history/test-agent:test-thread.md"
-
-        # 試験実施
-        summary_message = DefaultRolloverStrategy.summarize_and_offload(
-            messages, history_path, llm, backend
+        await receive_reply(
+            stateful,
+            HumanMessage(
+                "私の好きな花は「ひまわり」です。この好みを覚えて「了解」とだけ返してください。"
+            ),
+            _REPLY_TIMEOUT_SECONDS,
+        )
+        await receive_reply(
+            compacting,
+            HumanMessage("この発言への返事は「了解」のみにしてください。"),
+            _REPLY_TIMEOUT_SECONDS,
         )
 
         # 結果検証
         # 観点1
-        assert "apple" in summary_message.text.lower()
-        # 観点2
-        history = backend.read(history_path)
-        assert history.file_data is not None
-        assert "りんご" in history.file_data["content"]
+        summary, _ = history.load("sample")
+        assert summary is not None
+        assert summary.additional_kwargs["lc_source"] == "summarization"
+        assert "ひまわり" in summary.text
+
+        # 観点2: 要約が Agent.invoke() へ渡る messages の先頭に含まれ、実 LLM が応答すること
+        # 観点3: 同じ agent_id で作り直した StatefulAgent が、DB の履歴を引き継いで応答すること
+        next_agent = Agent(create_agent(llm), {}, "sample")
+        invoke = mocker.spy(next_agent, "invoke")
+        reloaded = HistoryService(pg_entity_history, engine)
+        restarted = StatefulAgent(next_agent, reloaded, HistoryCompressor(llm), "sample")
+
+        reply = await receive_reply(
+            restarted,
+            HumanMessage("私が好きだと伝えた花は何ですか？花の名前だけを返してください。"),
+            _REPLY_TIMEOUT_SECONDS,
+        )
+
+        assert invoke.call_args.args[0][0] == summary
+        assert "ひまわり" in reply.text

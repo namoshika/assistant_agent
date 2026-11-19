@@ -41,7 +41,7 @@ class TestDiscordService:
         result = await service.get_messages(111, limit=5)
 
         # 結果検証
-        # 観点1
+        # 観点1: history() の discord.Message 群が DiscordIncomingMessage のリストで返ること
         assert result == [
             DiscordIncomingMessage(
                 guild_id=111,
@@ -66,7 +66,7 @@ class TestDiscordService:
         service = DiscordService(token="dummy-token")
         client.get_channel.return_value = MagicMock(spec=discord.VoiceChannel)
 
-        # 試験実施・結果検証
+        # 試験実施、結果検証
         # 観点1
         with pytest.raises(AssertionError):
             await service.get_messages(111)
@@ -99,7 +99,7 @@ class TestDiscordService:
         result = await service.send_message(111, "hello")
 
         # 結果検証
-        # 観点1・観点3
+        # 観点1、3
         channel.send.assert_called_once_with("hello", suppress_embeds=False)
         # 観点2
         assert result == DiscordIncomingMessage(
@@ -118,7 +118,7 @@ class TestDiscordService:
         await service.send_message(111, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点4
+        # 観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         channel.send.assert_called_once_with("hello", suppress_embeds=True)
 
     async def test_mention_user_01(self, mocker: MockerFixture):
@@ -149,7 +149,7 @@ class TestDiscordService:
         result = await service.mention_user(111, 222, "hello")
 
         # 結果検証
-        # 観点1・観点3
+        # 観点1、3
         channel.send.assert_called_once_with("<@222> hello", suppress_embeds=False)
         # 観点2
         assert result == DiscordIncomingMessage(
@@ -168,7 +168,7 @@ class TestDiscordService:
         await service.mention_user(111, 222, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点4
+        # 観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         channel.send.assert_called_once_with("<@222> hello", suppress_embeds=True)
 
     async def test_reply_message_01(self, mocker: MockerFixture):
@@ -201,10 +201,10 @@ class TestDiscordService:
         result = await service.reply_message(111, 333, "hello")
 
         # 結果検証
-        # 観点1・観点3
+        # 観点1、3
         channel.fetch_message.assert_called_once_with(333)
         message.reply.assert_called_once_with("hello", suppress_embeds=False)
-        # 観点2
+        # 観点2: message.reply() の戻り値が DiscordIncomingMessage 化されて返ること
         assert result == DiscordIncomingMessage(
             guild_id=111,
             channel_id=333,
@@ -221,7 +221,7 @@ class TestDiscordService:
         await service.reply_message(111, 333, "hello", suppress_embeds=True)
 
         # 結果検証
-        # 観点4
+        # 観点4: suppress_embeds=True を指定すると、そのまま message.reply() に渡ること
         message.reply.assert_called_once_with("hello", suppress_embeds=True)
 
     async def test_on_message_01(self, mocker: MockerFixture):
@@ -270,7 +270,7 @@ class TestDiscordService:
             )
         )
 
-        # 試験準備: bot 自身の発言
+        # 試験準備
         handler.reset_mock()
         own_message = MagicMock(spec=discord.Message)
         own_message.author = bot_user
@@ -280,10 +280,10 @@ class TestDiscordService:
         await service.on_message(own_message)
 
         # 結果検証
-        # 観点2
+        # 観点2: 自分自身（bot）の発言はハンドラが呼ばれないこと
         handler.assert_not_called()
 
-        # 試験準備: DM（guild が None）
+        # 試験準備
         dm_message = MagicMock(spec=discord.Message)
         dm_message.author = MagicMock(spec=discord.User, id=555)
         dm_message.guild = None
@@ -292,17 +292,17 @@ class TestDiscordService:
         await service.on_message(dm_message)
 
         # 結果検証
-        # 観点3
+        # 観点3: message.guild が None（DM）のメッセージはハンドラが呼ばれないこと
         handler.assert_not_called()
 
-        # 試験準備: ハンドラ未登録
+        # 試験準備
         service_no_handler = DiscordService(token="dummy-token")
 
-        # 試験実施・結果検証
-        # 観点4
+        # 試験実施、結果検証
+        # 観点4: ハンドラ未登録時に呼ばれても例外にならないこと
         await service_no_handler.on_message(other_message)
 
-        # 試験準備: ignore_own_messages=False
+        # 試験準備
         service_allow_own = DiscordService(token="dummy-token", ignore_own_messages=False)
         service_allow_own.set_message_handler(handler)
         handler.reset_mock()
@@ -311,7 +311,7 @@ class TestDiscordService:
         await service_allow_own.on_message(own_message)
 
         # 結果検証
-        # 観点5
+        # 観点5: ignore_own_messages=False なら、bot 自身の発言でもハンドラが呼ばれること
         handler.assert_called_once()
         invocation: DiscordIncomingMessage = handler.call_args[0][0]
         assert invocation.is_owned is True
@@ -326,7 +326,7 @@ class TestDiscordService:
         service = DiscordService(token="dummy-token")
         client.guilds = [MagicMock(id=111), MagicMock(id=222)]
 
-        # 試験実施・結果検証
+        # 試験実施、結果検証
         # 観点1
         assert service.guild_ids == [111, 222]
 
@@ -360,7 +360,7 @@ class TestDiscordService:
         await service.stop()
 
         # 結果検証
-        # 観点2
+        # 観点2: stop() がそのタスクをキャンセルし、クライアントの終了処理が実行されること
         assert task.cancelled()
         client.__aexit__.assert_awaited_once()
 
@@ -374,7 +374,7 @@ class TestDiscordService:
         service = DiscordService(token=None)
         client.start = AsyncMock()
 
-        # 試験実施・結果検証
+        # 試験実施、結果検証
         # 観点1
         with pytest.raises(RuntimeError):
             service.start()
@@ -465,8 +465,8 @@ class TestDiscordChannel:
         # 観点1
         service.set_message_handler.assert_called_once_with(channel._on_message)
 
-    def test_on_message_01(self):
-        """on_message() が DiscordIncomingMessage を AgentInvocation に変換して emit することを確認.
+    def test_on_received_01(self):
+        """受信したメッセージを AgentInvocation に変換し、receiver の on_received() へ渡すこと.
 
         観点1: content を持つ AgentInvocation が emit されること
         観点2: emit される AgentInvocation が期待通りであること

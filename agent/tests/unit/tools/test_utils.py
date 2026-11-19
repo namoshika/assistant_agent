@@ -6,18 +6,11 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 from langchain.agents import create_agent
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pytest_mock import MockerFixture
 
 import assistant_agent.tools.utils as tools
-
-
-class _FakeChatModel(GenericFakeChatModel):
-    """bind_tools() をサポートするダミーチャットモデル."""
-
-    def bind_tools(self, tools, **_):
-        return self
+from tests.helpers import fake_chat_model
 
 
 def test_get_weather_01():
@@ -37,7 +30,10 @@ def test_get_weather_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.get_weather)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.get_weather],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="東京の天気は?")]})
@@ -65,7 +61,10 @@ def test_get_datetime_now_01(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.get_datetime_now)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.get_datetime_now],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="今何時?")]})
@@ -102,16 +101,19 @@ def test_web_fetch_01(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.web_fetch)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.web_fetch],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="RSS を取得して")]})
 
     # 結果検証
-    # 観点1
+    # 観点1: urlopen に渡す Request の User-Agent が Chrome の値であること
     request = m_urlopen.call_args.args[0]
     assert "Chrome" in request.headers["User-agent"]
-    # 観点2
+    # 観点2: 戻り値に URL・ステータスコード・レスポンスヘッダー・本文が含まれること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "https://example.com/feed.rss" in tool_msg.content
     assert "200" in tool_msg.content
@@ -144,7 +146,10 @@ def test_web_fetch_02(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.web_fetch)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.web_fetch],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="取得して")]})
@@ -183,7 +188,10 @@ def test_web_fetch_03(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.web_fetch)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.web_fetch],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="取得して")]})
@@ -222,7 +230,10 @@ def test_web_fetch_04(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.web_fetch)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.web_fetch],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="取得して")]})
@@ -252,7 +263,10 @@ def test_web_fetch_05(mocker: MockerFixture):
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.web_fetch)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.web_fetch],
+    )
 
     # 試験実施
     result = agent.invoke({"messages": [HumanMessage(content="取得して")]})
@@ -261,16 +275,3 @@ def test_web_fetch_05(mocker: MockerFixture):
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "Name or service not known" in tool_msg.content
     assert "status: error" in tool_msg.content
-
-
-def _make_agent(tool_calls_msg: AIMessage, *tools):
-    """テスト用エージェントを生成するヘルパー."""
-    fake_llm = _FakeChatModel(
-        messages=iter(
-            [
-                tool_calls_msg,
-                AIMessage(content="完了しました。"),
-            ]
-        )
-    )
-    return create_agent(model=fake_llm, tools=list(tools))

@@ -27,7 +27,7 @@ class SampleSearchInput(BaseModel):
 def sample_search(
     search_query: str,
     runtime: ToolRuntime[SampleContext],
-) -> tuple[str, Sequence[Document] | Exception]:
+) -> tuple[str, Sequence[Document] | None]:
     """Perform vector search on Wikipedia pages saved in Local DB."""
     retriever = runtime.context["sample_retriever"]
     try:
@@ -36,4 +36,4 @@ def sample_search(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to search sample vault")
-        return str(ex), ex
+        return str(ex), None

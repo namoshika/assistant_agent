@@ -1,7 +1,7 @@
 # ADR-018: Agent._consume() 起因の実行で mlflow トレースのネストが深化する問題
 
 - **日付**: 2026-08-16
-- **ステータス**: 採択
+- **ステータス**: 廃止（2026-11-15、コミット `076b715`「LangGraph エージェントと PostgreSQL アクセスを同期実行に戻す」により、`Agent` が同期 API でグラフを実行する構成へ変わり、`_consume_one()` の `@mlflow.trace` と `astream` による対処を撤去。同期実行ではサブエージェント内部の span もネストしないことを確認済み（`docs/experimental/20261115_sync_agent/research.md`））
 
 ## 背景
 

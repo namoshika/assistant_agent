@@ -1,16 +1,6 @@
-from pathlib import Path
-from typing import Any
-
-import deepagents
-from deepagents.backends import BackendProtocol
-from langchain_core.language_models.chat_models import BaseChatModel
-from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.graph.state import CompiledStateGraph
-from langgraph.store.base import BaseStore
-
-from assistant_agent.agents import COMMON_TOOLS, NoopSummarizationMiddleware, build_backend
+from assistant_agent.agents import build_stateless_agent
 from assistant_agent.utils.context import CommonContext
-from assistant_agent.utils.workflow import Agent, DefaultRolloverStrategy
+from assistant_agent.utils.workflow import Agent
 
 SYSTEM_PROMPT = """
 # Instruction
@@ -41,51 +31,6 @@ python を優先し使用せよ。環境構築には uv が使用可能。
 """
 
 
-def build_lc_agent(
-    llm: BaseChatModel,
-    checkpointer: BaseCheckpointSaver | None,
-    store: BaseStore,
-    backend: BackendProtocol,
-) -> CompiledStateGraph[Any, Any, Any, Any]:
-    """CompiledStateGraph を構築する."""
-    lc_agent = deepagents.create_deep_agent(
-        llm,
-        COMMON_TOOLS,
-        skills=["/skills"],
-        backend=backend,
-        system_prompt=SYSTEM_PROMPT,
-        context_schema=CommonContext,
-        checkpointer=checkpointer,
-        store=store,
-        name="SampleAgent",
-        middleware=[NoopSummarizationMiddleware()] if checkpointer is None else [],
-    )
-    return lc_agent
-
-
-def build_agent(
-    llm: BaseChatModel,
-    context: CommonContext,
-    checkpointer: BaseCheckpointSaver,
-    store: BaseStore,
-    agent_id: str,
-    thread_id: str | None,
-) -> Agent:
-    """ツール・checkpointer/store を束ねたグラフから Agent を構築する.
-
-    LLM・agent_id は呼び出し元から受取。
-    """
-    backend = build_backend(agent_id)
-    prof_dir = Path(__file__) / "../../../../.assistant_agent/"
-    prof_dir = prof_dir.resolve()
-    cwd = prof_dir / f"agent_{agent_id}"
-    cwd = str(cwd)
-
-    lc_agent = build_lc_agent(llm, checkpointer, store, backend)
-    return Agent(
-        lc_agent,
-        context=context,
-        agent_id=agent_id,
-        thread_id=thread_id,
-        rollover_strategy=DefaultRolloverStrategy(llm, backend),
-    )
+def build_agent(agent_id: str, context: CommonContext) -> Agent:
+    """SampleAgent を組み立てる."""
+    return build_stateless_agent(agent_id, context, SYSTEM_PROMPT, "SampleAgent")

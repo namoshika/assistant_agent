@@ -40,6 +40,18 @@ class DispatchFields:
     run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class HistoryFields:
+    """HistoryService が扱う会話履歴の共通カラム定義."""
+
+    history_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)  # "message" | "summary"
+    message: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+    # 要約行のみ。要約対象の最後の history_id
+    covered_until: Mapped[str | None] = mapped_column(Text)
+
+
 class ObsidianFields(DocumentFields):
     @classmethod
     @abstractmethod

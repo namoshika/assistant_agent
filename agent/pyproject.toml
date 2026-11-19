@@ -16,7 +16,6 @@ dependencies = [
     "langchain-openai>=1.4.1",
     "langchain-postgres>=0.0.17",
     "langchain-tavily>=0.2.18",
-    "langgraph-checkpoint-postgres>=3.1.1",
     "mlflow>=3.11.1",
     "obsidianmd-parser>=0.4.0",
     "pandas>=2.3.3",
@@ -57,7 +56,10 @@ line-length = 100
 
 [tool.ruff.lint]
 extend-select = ["D", "E", "F", "I", "N", "W"]
-ignore = ["D100", "D101", "D104", "D203", "D213"]
+ignore = ["D100", "D101", "D104"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [dependency-groups]
 dev = [

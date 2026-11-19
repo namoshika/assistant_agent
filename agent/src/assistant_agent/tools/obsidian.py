@@ -97,7 +97,7 @@ def obsidian_vault_search(
     filters: SearchFilters | None,
     full_fetch: bool,
     runtime: ToolRuntime[ObsidianContext],
-) -> tuple[str, Sequence[Document] | Exception]:
+) -> tuple[str, Sequence[Document] | None]:
     """Perform vector search on Obsidian vault with metadata filters.
 
     Each result is a chunk, not a whole note: the same document_id can appear multiple
@@ -112,7 +112,7 @@ def obsidian_vault_search(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to search Obsidian vault")
-        return str(ex), ex
+        return str(ex), None
 
 
 # --------------------------------
@@ -127,7 +127,7 @@ class GetToolInput(BaseModel):
 @tool(args_schema=GetToolInput, response_format="content_and_artifact")
 def obsidian_vault_get(
     document_ids: Sequence[str], runtime: ToolRuntime[ObsidianContext]
-) -> tuple[str, Sequence[Document] | Exception]:
+) -> tuple[str, Sequence[Document] | None]:
     """Return the text of Obsidian notes specified by document_id.
 
     # Note format
@@ -155,7 +155,7 @@ def obsidian_vault_get(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to get Obsidian vault notes")
-        return str(ex), ex
+        return str(ex), None
 
 
 def _format_links(doc: Document, retriever: ObsidianRetriever) -> Document:

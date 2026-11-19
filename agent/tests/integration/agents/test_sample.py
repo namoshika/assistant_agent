@@ -1,15 +1,17 @@
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
 
 from assistant_agent import agents
+from assistant_agent.services.history import HistoryService
+from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation, Receiver
+from assistant_agent.utils.context import CommonContext
 from assistant_agent.utils.workflow import BroadcastPipe
+
+_REPLY_TIMEOUT_SECONDS = 30
 
 
 class _DummyActiveEmitter(ActiveEmitter):
@@ -32,43 +34,40 @@ class _DummyReceiver(Receiver):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("module_name", ["sample", "holo", "rune"])
-async def test_receive_01(module_name: str, llm: BaseChatModel) -> None:
+async def test_receive_01(
+    module_name: str, pg_entity_history: type, pg_conn: PostgresStoreConnector
+) -> None:
     """各エージェントが実 LLM で入力を処理し、応答を配信できることを確認.
 
     観点1: BroadcastPipe で接続した発信元から新着を流すこと
     観点2: 各エージェントの応答が購読者へ配信されること
     """
     # 試験準備
-    agent = agents.get_agent(
-        module_name,
-        module_name,
-        None,
-        llm,
-        {},
-        InMemorySaver(),
-        InMemoryStore(),
-    )
+    history = HistoryService(pg_entity_history, pg_conn.get_engine())
+    context = cast(CommonContext, {"history_service": history})
+    stateful_agent = agents.get_agent(module_name, module_name, context)
+
     source = _DummyActiveEmitter()
-    BroadcastPipe(source, [agent])
+    BroadcastPipe(source, [stateful_agent])
     received_event = asyncio.Event()
     received = _DummyReceiver(received_event)
-    agent.receiver = received
+    stateful_agent.receiver = received
 
     try:
         # 試験実施
         invocation = AgentInvocation(
-            input={"messages": [HumanMessage(content="こんにちは。自己紹介してください。")]},
+            input={"messages": [HumanMessage("こんにちは。自己紹介してください。")]},
             context={},
         )
-        agent.start()
+        stateful_agent.start()
         source.emit(invocation)
-        await asyncio.wait_for(received_event.wait(), timeout=30)
+        await asyncio.wait_for(received_event.wait(), timeout=_REPLY_TIMEOUT_SECONDS)
 
         # 結果検証
         # 観点1
         assert len(received.received) == 1
-        # 観点2
+        # 観点2: 各エージェントの応答が購読者へ配信されること
         assert received.received[0]["input"]["messages"][-1].content
     finally:
-        agent.stop()
-        await agent.wait_until_stopped()
+        stateful_agent.stop()
+        await stateful_agent.wait_until_stopped()

@@ -10,72 +10,69 @@ from mlflow.types.responses import (
 from mlflow.types.responses_helpers import Message
 
 from assistant_agent.utils.context import CommonContext
-from assistant_agent.utils.mlflow import LangGraphChatAgent, LangGraphResponsesAgent
+from assistant_agent.utils.mlflow import ChatAgentAdapter, LangGraphResponsesAgent
+from assistant_agent.utils.workflow import Agent
 
 
 class TestLangGraphResponsesAgent:
-    def test_predict(self):
+    def test_predict_01(self):
         """推論 (同期) を正しく呼び出せるか確認.
 
-        観点2:
-            updates/messages 混在出力のうち、updates モードの done イベントのみが
-            output に収集される
-            - updates モード → response.output_item.done → output に収集される
-            - messages モード → response.output_text.delta → output に含まれない
+        観点1: 入力が Chat Completions 形式に変換され、stream_mode=["updates"] で
+            エージェントへ渡ること
+        観点2: updates/messages 混在出力のうち、updates モードの done イベントのみが
+            output に収集されること（messages モードの差分は含まれない）
         """
         # 試験準備
         m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.stream.return_value = iter(self._make_mixed_stream())
+        m_context = MagicMock(spec=CommonContext)
         request = ResponsesAgentRequest(input=[Message(role="user", content="hello")])
+        wrapper = LangGraphResponsesAgent(m_agent, m_context)
 
         # 試験実施
-        m_context = MagicMock(spec=CommonContext)
-        wrapper = LangGraphResponsesAgent(m_agent, m_context)
         result = wrapper.predict(request)
 
-        # 観点1: 入力がエージェントに正しく渡される
+        # 結果検証
+        # 観点1
         m_agent.stream.assert_called_once_with(
             {"messages": [{"role": "user", "content": "hello"}]},
             {"recursion_limit": 100},
             context=m_context,
-            # 暫定対処
-            # stream_mode=["updates", "messages"],
             stream_mode=["updates"],
         )
-        # 観点2: 出力が ResponsesAgentStreamEvent に変換される
+        # 観点2
         assert len(result.output) == 1
         assert result.output[0].type == "message"
 
-    def test_predict_stream(self):
+    def test_predict_stream_01(self):
         """推論 (ストリーム) を正しく呼び出せるか確認.
 
-        観点1:
-            Message インスタンスのリストを格納した ResponsesAgentRequest が
-            エージェントに変換されて渡される
-        観点2: updates/messages 混在出力が ResponsesAgentStreamEvent として yield される
-            - updates モード: AIMessage → response.output_item.done
-            - messages モード: AIMessageChunk → response.output_text.delta
+        観点1: 入力が Chat Completions 形式に変換され、stream_mode=["updates"] で
+            エージェントへ渡ること
+        観点2: updates/messages 混在出力が ResponsesAgentStreamEvent として yield されること
+            （updates モードの AIMessage は response.output_item.done、messages モードの
+            AIMessageChunk は response.output_text.delta）
         """
         # 試験準備
         m_agent = MagicMock(spec=CompiledStateGraph)
         m_agent.stream.return_value = iter(self._make_mixed_stream())
+        m_context = MagicMock(spec=CommonContext)
         request = ResponsesAgentRequest(input=[Message(role="user", content="hello")])
+        wrapper = LangGraphResponsesAgent(m_agent, m_context)
 
         # 試験実施
-        m_context = MagicMock(spec=CommonContext)
-        wrapper = LangGraphResponsesAgent(m_agent, m_context)
         events = list(wrapper.predict_stream(request))
 
-        # 観点1: 入力がエージェントに正しく渡される
+        # 結果検証
+        # 観点1
         m_agent.stream.assert_called_once_with(
             {"messages": [{"role": "user", "content": "hello"}]},
             {"recursion_limit": 100},
             context=m_context,
-            # 暫定対処
-            # stream_mode=["updates", "messages"],
             stream_mode=["updates"],
         )
-        # 観点2: 出力が ResponsesAgentStreamEvent に変換される
+        # 観点2
         assert all(isinstance(e, ResponsesAgentStreamEvent) for e in events)
         done_events = [e for e in events if e.type == "response.output_item.done"]
         delta_events = [e for e in events if e.type == "response.output_text.delta"]
@@ -99,83 +96,37 @@ class TestLangGraphResponsesAgent:
         ]
 
 
-class TestLangGraphChatAgent:
+class TestChatAgentAdapter:
     def test_predict_01(self):
-        """推論 (同期) を正しく呼び出せるか確認.
+        """入力を変換し、最終応答のテキストだけを1件返すこと.
 
-        観点1: invoke が正しい引数で呼び出される
-        観点2: 最後の assistant メッセージのみが返ること
+        観点1: ChatAgentMessage が BaseMessage に変換されて Agent.invoke() へ渡ること
+        観点2: Agent.invoke() の戻り値の末尾の本文テキストだけが、1件の assistant メッセージとして
+            返ること（途中のツール呼び出しと reasoning ブロックは含まない）
         """
         # 試験準備
-        m_agent = MagicMock(spec=CompiledStateGraph)
-        m_agent.invoke = MagicMock(
-            return_value={
-                "messages": [
-                    HumanMessage(content="hello", id="h-1"),
-                    AIMessage(content="first response", id="a-1"),
-                    ToolMessage(
-                        content="tool result", tool_call_id="call-1", name="get_weather", id="t-1"
-                    ),
-                    AIMessage(content="final response", id="a-2"),
-                ]
-            }
-        )
-        messages = [ChatAgentMessage(role="user", content="hello")]
+        agent = MagicMock(spec=Agent)
+        agent.invoke.return_value = [
+            AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "lookup-1"}]),
+            ToolMessage(content="検索結果", tool_call_id="lookup-1"),
+            AIMessage(
+                id="answer",
+                content=[
+                    {"type": "reasoning", "summary": []},
+                    {"type": "text", "text": "最終応答"},
+                ],
+            ),
+        ]
+        messages = [ChatAgentMessage(role="user", content="こんにちは")]
+        adapter = ChatAgentAdapter(agent)
 
         # 試験実施
-        m_context = MagicMock(spec=CommonContext)
-        wrapper = LangGraphChatAgent(m_agent, m_context)
-        result = wrapper.predict(messages)
+        result = adapter.predict(messages)
 
+        # 結果検証
         # 観点1
-        m_agent.invoke.assert_called_once_with(
-            {"messages": [{"role": "user", "content": "hello"}]},
-            {"recursion_limit": 100},
-            context=m_context,
-        )
+        agent.invoke.assert_called_once_with([HumanMessage(content="こんにちは")])
         # 観点2
-        assert len(result.messages) == 1
-        assert result.messages[0].role == "assistant"
-        assert result.messages[0].content == "final response"
-
-    def test_predict_stream_01(self):
-        """推論 (ストリーム) を正しく呼び出せるか確認.
-
-        観点1: stream_mode=["messages"] で呼び出される
-        観点2: AIMessageChunk のテキストブロックが ChatAgentChunk として yield されること
-        観点3: content が空の AIMessageChunk はスキップされること
-        """
-        # 試験準備
-        m_agent = MagicMock(spec=CompiledStateGraph)
-        m_agent.stream.return_value = self._make_messages_stream()
-        messages = [ChatAgentMessage(role="user", content="hello")]
-
-        # 試験実施
-        m_context = MagicMock(spec=CommonContext)
-        wrapper = LangGraphChatAgent(m_agent, m_context)
-        chunks = list(wrapper.predict_stream(messages))
-
-        # 観点1
-        m_agent.stream.assert_called_once_with(
-            {"messages": [{"role": "user", "content": "hello"}]},
-            {"recursion_limit": 100},
-            stream_mode=["messages"],
-            context=m_context,
-        )
-        # 観点2・3: 空チャンクを除く1件のみ yield される
-        assert len(chunks) == 1
-        assert chunks[0].delta.content == "streaming text"
-
-    @staticmethod
-    def _make_messages_stream():
-        """ストリームモード messages 用のデータを返す同期ジェネレータ."""
-        ai_chunk = AIMessageChunk(
-            content=[{"type": "text", "text": "streaming text"}], id="chunk-1"
-        )
-        empty_chunk = AIMessageChunk(content=[], id="chunk-2")
-
-        def _gen():
-            yield ("messages", (ai_chunk, None))
-            yield ("messages", (empty_chunk, None))
-
-        return _gen()
+        assert result.messages == [
+            ChatAgentMessage(id="answer", role="assistant", content="最終応答")
+        ]

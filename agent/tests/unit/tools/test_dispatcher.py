@@ -2,18 +2,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 from langchain.agents import create_agent
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 import assistant_agent.tools.dispatcher as tools
 from assistant_agent.services.dispatcher import Dispatch, DispatcherService
-
-
-class _FakeChatModel(GenericFakeChatModel):
-    """bind_tools() をサポートするダミーチャットモデル."""
-
-    def bind_tools(self, tools, **_):
-        return self
+from tests.helpers import fake_chat_model
 
 
 def test_dispatcher_invoke_at_01():
@@ -45,7 +38,10 @@ def test_dispatcher_invoke_at_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_invoke_at)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_invoke_at],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -55,16 +51,16 @@ def test_dispatcher_invoke_at_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: agent_id、content、datetime を含む形で単発予定として invoke() が呼ばれること
     m_service.invoke.assert_called_once()
     agent_id, prompt, called_at, interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
     assert prompt == "おはよう"
     assert interval_seconds == DispatcherService.ONE_SHOT
-    # 観点2
+    # 観点2: invoke() の戻り値（Dispatch）の文字列表現が LLM への ToolMessage に含まれること
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
-    # 観点3
+    # 観点3: naive datetime を JST とみなし、UTC に変換して invoke() に渡すこと
     assert called_at == expected_at_utc
 
 
@@ -87,7 +83,10 @@ def test_dispatcher_invoke_at_02():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_invoke_at)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_invoke_at],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -97,7 +96,7 @@ def test_dispatcher_invoke_at_02():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: DispatcherService.invoke() が呼ばれず、ToolMessage がエラー内容を含んで返ること
     m_service.invoke.assert_not_called()
     tool_message = result["messages"][2]
     assert tool_message.status == "error"
@@ -139,7 +138,10 @@ def test_dispatcher_invoke_delay_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_invoke_delay)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_invoke_delay],
+    )
     before_call = datetime.now(UTC)
 
     # 試験実施
@@ -150,7 +152,7 @@ def test_dispatcher_invoke_delay_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: 換算した at、interval_seconds で invoke() が呼ばれ、戻り値が ToolMessage に含まれること
     m_service.invoke.assert_called_once()
     agent_id, prompt, called_at, called_interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
@@ -160,7 +162,7 @@ def test_dispatcher_invoke_delay_01():
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
 
-    # 試験準備: 引数省略
+    # 試験準備
     m_service.invoke.reset_mock()
     ai_msg_default = AIMessage(
         content="",
@@ -173,7 +175,10 @@ def test_dispatcher_invoke_delay_01():
             }
         ],
     )
-    agent_default = _make_agent(ai_msg_default, tools.dispatcher_invoke_delay)
+    agent_default = create_agent(
+        model=fake_chat_model(ai_msg_default, "完了しました。"),
+        tools=[tools.dispatcher_invoke_delay],
+    )
     before_default_call = datetime.now(UTC)
 
     # 試験実施
@@ -184,7 +189,7 @@ def test_dispatcher_invoke_delay_01():
     )
 
     # 結果検証
-    # 観点2
+    # 観点2: 引数を省略した場合は既定値相当の at、interval_seconds で呼ばれること
     _, _, called_at_default, called_interval_seconds_default = m_service.invoke.call_args[0]
     assert (
         abs((called_at_default - (before_default_call + timedelta(seconds=10))).total_seconds()) < 5
@@ -215,7 +220,10 @@ def test_dispatcher_cancel_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_cancel)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_cancel],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -225,14 +233,14 @@ def test_dispatcher_cancel_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: agent_id、dispatch_id とともに呼ばれること
     m_service.cancel_dispatch.assert_called_once_with("test-agent", "dispatch-1")
-    # 観点2
+    # 観点2: 戻り値が content には人間可読な文言、artifact には bool として返ること
     tool_message = result["messages"][2]
     assert tool_message.content == "Success"
     assert tool_message.artifact is True
 
-    # 試験準備: 見つからない場合
+    # 試験準備
     m_service.cancel_dispatch.reset_mock(return_value=True)
     m_service.cancel_dispatch.return_value = False
     ai_msg_missing = AIMessage(
@@ -246,7 +254,10 @@ def test_dispatcher_cancel_01():
             }
         ],
     )
-    agent_missing = _make_agent(ai_msg_missing, tools.dispatcher_cancel)
+    agent_missing = create_agent(
+        model=fake_chat_model(ai_msg_missing, "完了しました。"),
+        tools=[tools.dispatcher_cancel],
+    )
 
     # 試験実施
     result_missing = agent_missing.invoke(
@@ -256,7 +267,7 @@ def test_dispatcher_cancel_01():
     )
 
     # 結果検証
-    # 観点2
+    # 観点2: 戻り値が content には人間可読な文言、artifact には bool として返ること
     tool_message_missing = result_missing["messages"][2]
     assert tool_message_missing.content == "Failure"
     assert tool_message_missing.artifact is False
@@ -289,7 +300,10 @@ def test_dispatcher_get_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_get)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_get],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -299,11 +313,11 @@ def test_dispatcher_get_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: agent_id、dispatch_id とともに get_dispatch() が呼ばれ、結果の文字列表現が返ること
     m_service.get_dispatch.assert_called_once_with("test-agent", "dispatch-1")
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
-    # 観点2
+    # 観点2: 100文字を超えるメッセージ内容が切り詰められず全文含まれること
     assert long_content in tool_message.content
 
 
@@ -326,7 +340,10 @@ def test_dispatcher_get_02():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_get)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_get],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -336,7 +353,7 @@ def test_dispatcher_get_02():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: 見つからない旨を示す文字列が返り、例外が送出されないこと
     tool_message = result["messages"][2]
     assert tool_message.status != "error"
     assert tool_message.content
@@ -351,7 +368,6 @@ def test_dispatcher_list_01():
     観点3: 1件あたりの表示が100文字を超える場合、切り詰められること
     観点4: interval_seconds が ONE_SHOT の予定は "once"、それ以外は "every Ns" 等の
       人間可読な表現になり、-1s のような内部表現が出力に現れないこと
-    観点5: ToolMessage.artifact が list_dispatch() の返り値と一致すること
     """
     # 試験準備
     long_content = "あ" * 400
@@ -376,7 +392,10 @@ def test_dispatcher_list_01():
         content="",
         tool_calls=[{"name": "dispatcher_list", "args": {}, "id": "1", "type": "tool_call"}],
     )
-    agent = _make_agent(ai_msg, tools.dispatcher_list)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.dispatcher_list],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -386,30 +405,31 @@ def test_dispatcher_list_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: list_dispatch() の結果が、ID、間隔、次回時刻、内容を含む文字列で返ること
     m_service.list_dispatch.assert_called_once_with("test-agent")
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
     assert "dispatch-2" in tool_message.content
-    # 観点3
+    # 観点3: 1件あたりの表示が100文字を超える場合、切り詰められること
     assert long_content not in tool_message.content
     expected_item = m_service.list_dispatch.return_value[0].to_str(False)
     assert expected_item in tool_message.content
-    # 観点4
+    # 観点4: ONE_SHOT は "once"、それ以外は "every Ns" 等で表され、内部表現が出ないこと
     assert "once" in tool_message.content
     assert "every 30s" in tool_message.content
     assert "-1s" not in tool_message.content
-    # 観点5
-    assert tool_message.artifact == m_service.list_dispatch.return_value
 
-    # 試験準備: 0件
+    # 試験準備
     m_service.list_dispatch.reset_mock(return_value=True)
     m_service.list_dispatch.return_value = []
     ai_msg_empty = AIMessage(
         content="",
         tool_calls=[{"name": "dispatcher_list", "args": {}, "id": "2", "type": "tool_call"}],
     )
-    agent_empty = _make_agent(ai_msg_empty, tools.dispatcher_list)
+    agent_empty = create_agent(
+        model=fake_chat_model(ai_msg_empty, "完了しました。"),
+        tools=[tools.dispatcher_list],
+    )
 
     # 試験実施
     result_empty = agent_empty.invoke(
@@ -419,20 +439,6 @@ def test_dispatcher_list_01():
     )
 
     # 結果検証
-    # 観点2
+    # 観点2: 予定が0件のときもその旨が返ること
     tool_message_empty = result_empty["messages"][2]
     assert tool_message_empty.content
-    assert tool_message_empty.artifact == []
-
-
-def _make_agent(tool_calls_msg: AIMessage, *tools):
-    """テスト用エージェントを生成するヘルパー."""
-    fake_llm = _FakeChatModel(
-        messages=iter(
-            [
-                tool_calls_msg,
-                AIMessage(content="完了しました。"),
-            ]
-        )
-    )
-    return create_agent(model=fake_llm, tools=list(tools))

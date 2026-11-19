@@ -1,13 +1,14 @@
 import abc
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Required, TypedDict
 
 from langchain_core.embeddings import Embeddings
-from langchain_core.runnables.config import RunnableConfig
+from langchain_core.messages import BaseMessage
 from langchain_core.vectorstores import VectorStore
-from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 
-from assistant_agent.utils.context import CommonContext
+from assistant_agent.utils.context import InvocationContext
 
 
 class StoreConnector(abc.ABC):
@@ -24,24 +25,35 @@ class StoreConnector(abc.ABC):
         raise NotImplementedError
 
 
-class RolloverStrategy(abc.ABC):
-    """thread_id の世代交代要否を判定し、必要なら実施する戦略の抽象クラス."""
+class HistoryStore(abc.ABC):
+    """エージェントごとの会話履歴を永続化する."""
 
     @abc.abstractmethod
-    def invoke(
-        self,
-        lc_agent: CompiledStateGraph[Any, Any, Any, Any],
-        agent_id: str,
-        thread_id: str,
-        config: RunnableConfig,
-    ) -> tuple[str, RunnableConfig]:
-        """現在の thread_id, config を判定し、必要なら新しい thread_id, config を返す."""
-        # 呼び出しのたびに現在の thread_id, config を受け取り、
-        # ロールオーバーしない場合は入力をそのまま、する場合は新しい thread_id, config を返す。
-        # 要約の引き継ぎ（新 thread の checkpoint への差し込み等）が必要な場合はここで完結させる。
-        # 要約生成・退避に使う llm, backend 等は、実装クラスのコンストラクタで受け取り保持する
-        # （Agent はそれらを知らない）。
+    def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
+        """最新の要約と、要約範囲より後のメッセージを返す.
+
+        Returns:
+            最新の要約（無い場合は None）と、要約範囲より後のメッセージ（時系列順）。
+        """
         raise NotImplementedError
+
+    @abc.abstractmethod
+    def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
+        """メッセージを順に追記し、保存した行を追記した順に返す."""
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
+        """指定された行までを対象とする要約を保存する."""
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class HistoryRecord:
+    """保存行の識別子と復元した会話メッセージ."""
+
+    history_id: str
+    message: BaseMessage
 
 
 class Receiver(abc.ABC):
@@ -81,11 +93,7 @@ class ActiveEmitter(Emitter):
 
 
 class AgentInvocation(TypedDict, total=False):
-    """CompiledStateGraph.invoke() へ `**invocation` でそのまま展開して渡せるキーワード引数の集合.
-
-    input, context 以外は invoke() が受け付ける任意のキーワード引数を、
-    既存の構築箇所を変更せず追加できる拡張の余地として残す。
-    """
+    """パイプラインを流れる入力・応答（input、context）の集合."""
 
     input: Required[dict[str, Any]]
-    context: Required[CommonContext]
+    context: Required[InvocationContext]

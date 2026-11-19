@@ -3,20 +3,13 @@ from unittest.mock import MagicMock
 import pytest
 from langchain.agents import create_agent
 from langchain_core.documents import Document
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import ValidationError
 
 import assistant_agent.tools.obsidian as tools
 from assistant_agent.services import ObsidianRetriever
 from assistant_agent.tools.obsidian import DateFilter
-
-
-class _FakeChatModel(GenericFakeChatModel):
-    """bind_tools() をサポートするダミーチャットモデル."""
-
-    def bind_tools(self, tools, **_):
-        return self
+from tests.helpers import fake_chat_model
 
 
 def test_date_filter_01():
@@ -26,7 +19,7 @@ def test_date_filter_01():
     観点2: lte のみ指定した場合は生成できること
     観点3: gte と lte を同時に指定した場合は ValidationError となること
     """
-    # 試験実施 & 結果検証
+    # 試験実施、結果検証
     # 観点1
     DateFilter(gte="2025-01-01 00:00:00")  # pyright: ignore[reportCallIssue]
     # 観点2
@@ -66,7 +59,10 @@ def test_obsidian_vault_search_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.obsidian_vault_search)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_search],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -75,10 +71,10 @@ def test_obsidian_vault_search_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: full_fetch=False のとき search_chunks() が top_k=10, filters=None で呼ばれる
     m_store.search_chunks.assert_called_once_with("アイデア", top_k=10, filters=None)
 
-    # 観点2
+    # 観点2: content に document_id と page_content が含まれ、artifact が返り値と一致する
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "doc-id-1" in tool_msg.content
     assert "ノート本文" in tool_msg.content
@@ -104,7 +100,10 @@ def test_obsidian_vault_search_02():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.obsidian_vault_search)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_search],
+    )
 
     # 試験実施
     agent.invoke(
@@ -113,7 +112,7 @@ def test_obsidian_vault_search_02():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: full_fetch=True のとき search_chunks() が top_k=9999 で呼ばれる
     m_store.search_chunks.assert_called_once_with("アイデア", top_k=9999, filters=None)
 
 
@@ -148,7 +147,10 @@ def test_obsidian_vault_search_03():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.obsidian_vault_search)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_search],
+    )
 
     # 試験実施
     agent.invoke(
@@ -157,7 +159,7 @@ def test_obsidian_vault_search_03():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: search_chunks が dict 変換後の filters 付きで呼ばれる
     m_store.search_chunks.assert_called_once_with(
         "アイデア", top_k=10, filters={"date": {"$gte": "2025-01-01 00:00:00"}}
     )
@@ -197,7 +199,10 @@ def test_obsidian_vault_get_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.obsidian_vault_get)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_get],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -206,25 +211,84 @@ def test_obsidian_vault_get_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: get_documents_by_ids() に ids リストが渡される
     m_store.get_documents_by_ids.assert_called_once_with(["sample_document_id"])
-    # 観点2
+    # 観点2: content に path と page_content が含まれ、artifact が返り値と一致する
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "title: note.md" in tool_msg.content
     assert "取得したノート" in tool_msg.content
     assert tool_msg.artifact is docs
-    # 観点3
+    # 観点3: document_content_hash（DB内部管理用の値）は content に含まれない
     assert "internal-hash-should-not-leak" not in tool_msg.content
 
 
-def _make_agent(tool_calls_msg: AIMessage, *tools):
-    """テスト用エージェントを生成するヘルパー."""
-    fake_llm = _FakeChatModel(
-        messages=iter(
-            [
-                tool_calls_msg,
-                AIMessage(content="完了しました。"),
-            ]
-        )
+def test_obsidian_vault_search_04():
+    """検索に失敗した場合、エラー文字列だけが返ることを確認.
+
+    観点1: ToolMessage.content が例外メッセージであること
+    """
+    # 試験準備
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.search_chunks = MagicMock(side_effect=RuntimeError("検索できません"))
+    ai_msg = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "obsidian_vault_search",
+                "args": {"search_query": "アイデア", "filters": None, "full_fetch": False},
+                "id": "1",
+                "type": "tool_call",
+            }
+        ],
     )
-    return create_agent(model=fake_llm, tools=list(tools))
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_search],
+    )
+
+    # 試験実施
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="アイデアを検索して")]},
+        context={"obsidian_retriever": m_store},
+    )
+
+    # 結果検証
+    tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
+    # 観点1
+    assert "検索できません" in tool_msg.content
+
+
+def test_obsidian_vault_get_02():
+    """取得に失敗した場合、エラー文字列だけが返ることを確認.
+
+    観点1: ToolMessage.content が例外メッセージであること
+    """
+    # 試験準備
+    m_store = MagicMock(spec=ObsidianRetriever)
+    m_store.get_documents_by_ids = MagicMock(side_effect=RuntimeError("取得できません"))
+    ai_msg = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "obsidian_vault_get",
+                "args": {"document_ids": ["sample_document_id"]},
+                "id": "1",
+                "type": "tool_call",
+            }
+        ],
+    )
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.obsidian_vault_get],
+    )
+
+    # 試験実施
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="note.md を取得して")]},
+        context={"obsidian_retriever": m_store},
+    )
+
+    # 結果検証
+    tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
+    # 観点1
+    assert "取得できません" in tool_msg.content

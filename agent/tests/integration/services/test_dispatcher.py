@@ -44,12 +44,12 @@ def test_invoke_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[bas
     repeat_dispatch = service2.invoke("agent-a", "test", now + timedelta(seconds=1), 5)
 
     # 結果検証
-    # 観点3
+    # 観点3: interval_seconds が正なら、pop_dispatch() 後も繰り返し予定として残ること
     service2.pop_dispatch(now + timedelta(seconds=2), ["agent-a"])
     remaining = service2.list_dispatch("agent-a")
     assert remaining[0].dispatch_id == repeat_dispatch.dispatch_id
 
-    # 観点4
+    # 観点4: interval_seconds が 0 または -1 未満の予定は登録されないこと
     for interval in (0, -2):
         with pytest.raises(ValueError, match="interval_seconds"):
             service.invoke("agent-a", "invalid", at, interval)
@@ -76,17 +76,17 @@ def test_cancel_dispatch_01(
         "agent-a", "test", now + timedelta(seconds=1), DispatcherService.ONE_SHOT
     )
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     assert service.cancel_dispatch("agent-a", "not-exist") is False
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点2
     assert service.cancel_dispatch("agent-b", dispatch.dispatch_id) is False
     remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-a")}
     assert dispatch.dispatch_id in remaining_ids
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     assert service.cancel_dispatch("agent-a", dispatch.dispatch_id) is True
     assert service.pop_dispatch(now + timedelta(seconds=2), ["agent-a"]) == []
@@ -112,7 +112,7 @@ def test_get_dispatch_01(
         DispatcherService.ONE_SHOT,
     )
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     found = service.get_dispatch("agent-a", dispatch.dispatch_id)
     assert found == dispatch
@@ -142,7 +142,7 @@ def test_list_dispatch_01(
         DispatcherService.ONE_SHOT,
     )
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     assert [d.dispatch_id for d in service.list_dispatch("agent-a")] == [dispatch.dispatch_id]
     service.cancel_dispatch("agent-a", dispatch.dispatch_id)
@@ -322,13 +322,13 @@ def test_setup_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base
 
     # 結果検証
     remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-a")}
-    # 観点1
+    # 観点1: run_at が過去の単発予定は setup() 呼び出し後に list_dispatch() から消えること
     assert stale_dispatch.dispatch_id not in remaining_ids
-    # 観点2
+    # 観点2: run_at が未来の単発予定は残ること
     assert future_dispatch.dispatch_id in remaining_ids
-    # 観点3
+    # 観点3: run_at が過去の繰り返し予定は削除されず残ること
     assert repeat_dispatch.dispatch_id in remaining_ids
-    # 観点4
+    # 観点4: 他のエージェントの期限切れ単発予定は残ること
     assert service.get_dispatch("agent-b", other_dispatch.dispatch_id) is not None
 
 

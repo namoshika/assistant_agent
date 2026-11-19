@@ -26,7 +26,7 @@ def discord_get_messages(
     channel_id: str,
     limit: int,
     runtime: ToolRuntime[DiscordContext],
-) -> tuple[str, list[DiscordIncomingMessage] | Exception]:
+) -> tuple[str, list[DiscordIncomingMessage] | None]:
     """指定チャンネルの直近メッセージ一覧を取得する.
 
     各メッセージには次の項目が付与される。
@@ -48,7 +48,7 @@ def discord_get_messages(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to get Discord messages")
-        return str(ex), ex
+        return str(ex), None
 
 
 @tool

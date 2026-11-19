@@ -23,6 +23,7 @@ class TestDispatcherMaintenance:
         観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         観点3: dump() の出力を load() すると、元の予約と一致すること
         """
+        # 試験準備
         engine = pg_conn.get_engine()
         service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=engine)
         maintenance = DispatcherMaintenance(
@@ -30,7 +31,6 @@ class TestDispatcherMaintenance:
         )
         now = datetime.now(UTC)
 
-        # 試験準備: agent-a に単発・繰り返し予約、agent-b に別予約を登録
         once = service.invoke(
             "agent-a", "once prompt", now + timedelta(hours=1), DispatcherService.ONE_SHOT
         )
@@ -39,12 +39,12 @@ class TestDispatcherMaintenance:
             "agent-b", "other", now + timedelta(hours=1), DispatcherService.ONE_SHOT
         )
 
-        # 試験実施: agent-a を dump し、そのままの内容で load（観点3のラウンドトリップ）
+        # 試験実施
         dumped_paths = maintenance.dump("agent-a")
         loaded = maintenance.load("agent-a")
 
         # 結果検証
-        # 観点1・3
+        # 観点1、3
         assert {p.name for p in dumped_paths} == {
             f"{once.dispatch_id}.md",
             f"{recurring.dispatch_id}.md",
@@ -57,16 +57,15 @@ class TestDispatcherMaintenance:
         remaining_b = service.list_dispatch("agent-b")
         assert [d.dispatch_id for d in remaining_b] == [other_agent.dispatch_id]
 
-        # 試験準備: agent-a のディレクトリへ不正ファイルを混入
+        # 試験準備
         agent_dir = tmp_path / "agent-a"
         (agent_dir / "not-a-uuid.md").write_text(
             "---\nrun_at: '2026-08-14T09:00:00+00:00'\ninterval_seconds: -1\n---\nbad",
             encoding="utf-8",
         )
 
-        # 試験実施・結果検証
-        # 観点2: 不正ファイル（不正 YAML・必須キー不足・未知キー・naive run_at・不正
-        # interval・dispatch_id 重複）混入時は例外が送出され、DB の予約集合は変わらない
+        # 試験実施、結果検証
+        # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         with pytest.raises(ValueError):
             maintenance.load("agent-a")
         remaining_after_invalid = service.list_dispatch("agent-a")
@@ -75,7 +74,7 @@ class TestDispatcherMaintenance:
             recurring.dispatch_id,
         }
 
-        # 試験準備: 不正ファイルを除去し、空ディレクトリとして load
+        # 試験準備
         (agent_dir / "not-a-uuid.md").unlink()
         for p in agent_dir.glob("*.md"):
             p.unlink()
@@ -84,11 +83,11 @@ class TestDispatcherMaintenance:
         empty_loaded = maintenance.load("agent-a")
 
         # 結果検証
-        # 観点2: 空ディレクトリは agent_id の全削除として扱われる
+        # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         assert empty_loaded == []
         assert service.list_dispatch("agent-a") == []
 
-        # 試験実施・結果検証
-        # 観点2: 存在しない agent_id ディレクトリはエラー
+        # 試験実施、結果検証
+        # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         with pytest.raises(ValueError):
             maintenance.load("agent-nonexistent")

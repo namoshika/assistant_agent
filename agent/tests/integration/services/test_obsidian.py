@@ -77,7 +77,7 @@ def test_get_backlinks_01(
     assert results[0].page_content == doc_a.page_content
     result_metadata = {k: v for k, v in results[0].metadata.items() if k != "document_content_hash"}
     assert result_metadata == doc_a.metadata
-    # 観点3
+    # 観点3: 存在しない document_id を指定すると空リストが返る
     assert pg_retriever_obs.get_backlinks(path_to_document_id("nonexistent_target.md")) == []
 
 
@@ -87,7 +87,7 @@ def test_get_backlinks_02(pg_retriever_obs: ObsidianRetriever):
 
     観点1: document_id が空文字列のとき ValueError を raise する
     """
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     with pytest.raises(ValueError, match="document_id must not be empty"):
         pg_retriever_obs.get_backlinks("")

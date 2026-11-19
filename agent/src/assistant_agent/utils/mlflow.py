@@ -2,17 +2,14 @@ from collections.abc import Generator
 from typing import Any
 from uuid import uuid4
 
-import mlflow
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
-    convert_to_openai_messages,
+    convert_to_messages,
 )
 from langgraph.graph.state import CompiledStateGraph
-from mlflow.entities import SpanType
 from mlflow.pyfunc.model import ChatAgent, ResponsesAgent
 from mlflow.types.agent import (
-    ChatAgentChunk,
     ChatAgentMessage,
     ChatAgentResponse,
     ChatContext,
@@ -25,6 +22,7 @@ from mlflow.types.responses import (
 )
 
 from assistant_agent.utils.context import CommonContext
+from assistant_agent.utils.workflow import Agent
 
 
 class LangGraphResponsesAgent(ResponsesAgent):
@@ -108,116 +106,27 @@ class LangGraphResponsesAgent(ResponsesAgent):
                 raise ValueError(f"Unknown mode: {mode}")
 
 
-class LangGraphChatAgent(ChatAgent):
-    def __init__(
-        self, agent: CompiledStateGraph[Any, CommonContext, Any, Any], context: CommonContext
-    ):
-        """Construct LangGraphChatAgent."""
-        self.agent = agent
-        self.context = context
+class ChatAgentAdapter(ChatAgent):
+    """Agent の最終応答を MLflow の ChatAgentResponse に変換する."""
 
-    @staticmethod
-    def _output_reducer(chunks: list[ChatAgentChunk]) -> ChatAgentResponse:
-        """MLflow 向けの出力可視化レデューサー."""
-        # ID順を保持しながらメッセージごとにチャンクを集約する
-        messages: dict[str, ChatAgentMessage] = {}
-        for chunk in chunks:
-            d = chunk.delta
-            mid = d.id or str(uuid4())
-            if mid not in messages:
-                messages[mid] = ChatAgentMessage(
-                    id=mid,
-                    role=d.role,
-                    content=d.content or "",
-                    tool_calls=d.tool_calls,
-                    tool_call_id=d.tool_call_id,
-                    name=d.name,
-                    attachments=d.attachments,
-                )
-            else:
-                msg = messages[mid]
-                if d.content:
-                    msg.content = (msg.content or "") + d.content
-                if d.tool_calls is not None:
-                    msg.tool_calls = d.tool_calls
-        return ChatAgentResponse(messages=list(messages.values()))
+    def __init__(self, agent: Agent) -> None:
+        """応答の生成に使う Agent を保持する."""
+        self._agent = agent
 
-    @mlflow.trace(span_type=SpanType.AGENT)
     def predict(
         self,
         messages: list[ChatAgentMessage],
         context: ChatContext | None = None,
         custom_inputs: dict[str, Any] | None = None,
     ) -> ChatAgentResponse:
-        """エージェントの推論結果を返す."""
-        req = {"messages": self._convert_messages_to_dict(messages)}
-        res = self.agent.invoke(req, {"recursion_limit": 100}, context=self.context)
-        assistant_msgs = []
-        for item in res["messages"]:
-            if isinstance(item, AIMessage):
-                msg_dict = convert_to_openai_messages(item)
-                if isinstance(msg_dict.get("content"), list):
-                    msg_dict["content"] = (
-                        "".join(
-                            block["text"]
-                            for block in msg_dict["content"]
-                            if isinstance(block, dict) and block.get("type") == "text"
-                        )
-                        or None
-                    )
-                assistant_msgs.append(ChatAgentMessage(id=item.id, **msg_dict))
-        return ChatAgentResponse(messages=assistant_msgs[-1:])
+        """入力を変換し、最終応答の本文だけを返す."""
+        inputs = convert_to_messages(self._convert_messages_to_dict(messages))
+        response = self._agent.invoke(inputs)[-1]
 
-    @mlflow.trace(span_type=SpanType.AGENT, output_reducer=_output_reducer)
-    def predict_stream(
-        self,
-        messages: list[ChatAgentMessage],
-        context: ChatContext | None = None,
-        custom_inputs: dict[str, Any] | None = None,
-    ) -> Generator[ChatAgentChunk]:
-        """エージェントの推論結果 (Streaming) を返す."""
-        request = {"messages": self._convert_messages_to_dict(messages)}
-        responses = self.agent.stream(
-            request,
-            {"recursion_limit": 100},
-            # 暫定対処 (ADR-009):
-            # "messages" を含めると StreamMessagesHandler が登録され on_llm_new_token に
-            # content_blocks (list[dict]) が渡ってOTel警告が発生する。
-            # LangGraphResponsesAgent と同様の既知問題。mlflow バグ修正後も継続確認すること。
-            # stream_mode=["updates", "messages"],
-            stream_mode=["messages"],
-            context=self.context,
+        return ChatAgentResponse(
+            messages=[
+                ChatAgentMessage(
+                    id=response.id or str(uuid4()), role="assistant", content=response.text
+                )
+            ]
         )
-        for mode, chunk in responses:
-            if mode == "updates":
-                for node_data in chunk.values():  # pyright: ignore[reportAttributeAccessIssue]
-                    if "messages" not in node_data:
-                        continue
-                    for msg_data in node_data["messages"]:
-                        msg_id = msg_data.id or str(uuid4())
-                        msg_dict = convert_to_openai_messages(msg_data)
-                        yield ChatAgentChunk(delta=ChatAgentMessage(id=msg_id, **msg_dict))
-            elif mode == "messages":
-                chunk_msg, _ = chunk
-                if isinstance(chunk_msg, AIMessageChunk):
-                    # tool_use/thinking 等の非テキストブロックをフィルタ。
-                    # 不完全な tool_use ブロック (input 欠落) が convert_to_openai_messages を
-                    # エラーにする問題と、thinking ブロックが list を返す問題を同時に解消する。
-                    if isinstance(chunk_msg.content, list):
-                        chunk_msg = chunk_msg.model_copy(
-                            update={
-                                "content": [
-                                    item
-                                    for item in chunk_msg.content
-                                    if isinstance(item, dict) and item.get("type") == "text"
-                                ]
-                            }
-                        )
-                    # content_blocks (list[dict]) を自動で string に変換するため
-                    # ADR-007 ワークアラウンド不要。
-                    msg_dict = convert_to_openai_messages(chunk_msg)
-                    if msg_dict["content"]:
-                        chunk_id = chunk_msg.id or str(uuid4())
-                        yield ChatAgentChunk(delta=ChatAgentMessage(id=chunk_id, **msg_dict))
-            else:
-                raise ValueError(f"Unknown mode: {mode}")

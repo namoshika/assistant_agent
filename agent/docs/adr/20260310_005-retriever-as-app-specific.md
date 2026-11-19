@@ -1,7 +1,7 @@
 # ADR-005: 外部データ取得層をアプリ固有の要素へ変更
 
 - **日付**: 2026-03-10
-- **ステータス**: 採択 (一部再検討予定)
+- **ステータス**: 採択（再検討済み）
 
 ## 背景
 
@@ -32,3 +32,4 @@
 
 - `get_backlinks` 廃止中: バックリンク検索が現時点では使えない。再追加時は `retriever/obsidian.py` に実装し、`connector.py` のツール登録も合わせて行う
 - `ChunkStore` の DI 化により、テスト時はモック実装を注入してユニットテスト可能になった
+- 再検討の結果、`get_backlinks()` は `services/obsidian.py` の `ObsidianRetriever.get_backlinks()` として再追加された。レトリーバーの配置は ADR-020 を参照

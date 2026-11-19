@@ -5,22 +5,16 @@ import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TypedDict, cast
 
 import mlflow
 import typer
-from langchain.chat_models import init_chat_model
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.graph.state import CompiledStateGraph
-from langgraph.store.base import TTLConfig
-from langgraph.store.postgres import PostgresStore
-from sqlalchemy import Engine, select
 
 import assistant_agent.services  # noqa: F401  登録発火（ContextRegistry へ factory を登録）
 from assistant_agent import agents
-from assistant_agent.entities.checkpoint import CheckpointEntity
 from assistant_agent.services.discord import DiscordChannel, DiscordService
 from assistant_agent.services.dispatcher import DispatcherChannel, DispatcherService
+from assistant_agent.services.history import HistoryService
 from assistant_agent.services.obsidian import ObsidianRetriever
 from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils import context, workflow
@@ -28,8 +22,6 @@ from assistant_agent.utils import context, workflow
 LOG_DIR = os.getenv("AA_LOG_PATH", "logs")
 LOG_LEVEL = os.getenv("AA_LOG_LEVEL", "INFO")
 MLFLOW_EXPERIMENT_ID = os.getenv("MLFLOW_EXPERIMENT_ID")
-STORE_TTL_DEFAULT_DAYS = 30  # 仮想ファイルシステム上のアイテムの既定 TTL（日数）
-STORE_TTL_SWEEP_INTERVAL_MINUTES = 60  # TTL 期限切れアイテムを自動削除する間隔（分）
 
 
 class AgentBotContext(TypedDict):
@@ -38,28 +30,11 @@ class AgentBotContext(TypedDict):
     discord_service: DiscordService
     dispatcher_service: DispatcherService
     obsidian_retriever: ObsidianRetriever
-
-
-def find_latest_thread_id(engine: Engine, agent_id: str) -> str | None:
-    """Checkpoints から agent_id に属する thread_id を降順（uuid7 は時刻順）で1件取得する.
-
-    プロセス再起動時に直前の thread_id から再開させるための補助。
-    thread_id が f"{agent_id}:..." の形式で払い出されることが前提。
-    """
-    with engine.connect() as conn:
-        stmt = (
-            select(CheckpointEntity.thread_id)
-            .where(CheckpointEntity.thread_id.startswith(f"{agent_id}:", autoescape=True))
-            .order_by(CheckpointEntity.thread_id.desc())
-            .limit(1)
-        )
-        return conn.scalar(stmt)
+    history_service: HistoryService
 
 
 @asynccontextmanager
-async def init_harness(
-    module_name: str, agent_id: str | None
-) -> AsyncGenerator[tuple[CompiledStateGraph[Any, Any, Any, Any], context.CommonContext]]:
+async def init_harness(module_name: str, agent_id: str | None) -> AsyncGenerator[workflow.Agent]:
     """エージェントハーネスを初期化."""
     agent_id = agent_id or module_name
     # ログ出力を構成
@@ -95,33 +70,11 @@ async def init_harness(
         ctx = context.ContextRegistry.build(store_conn=store_conn)
         bot_ctx = cast(AgentBotContext, ctx)
 
-        pool = stack.enter_context(store_conn.get_psycopg_pool())
-        checkpointer = PostgresSaver(conn=pool)
-        pg_store = PostgresStore(
-            conn=pool,
-            ttl=TTLConfig(
-                default_ttl=STORE_TTL_DEFAULT_DAYS * 24 * 60,  # 分単位
-                refresh_on_read=True,
-                sweep_interval_minutes=STORE_TTL_SWEEP_INTERVAL_MINUTES,
-            ),
-        )
-        checkpointer.setup()
-        pg_store.setup()
         bot_ctx["dispatcher_service"].setup(agent_id)
+        bot_ctx["history_service"].setup()
         bot_ctx["obsidian_retriever"].initialize()
 
-        # エージェントを構築
-        # NOTE: langchain-openai の ChatOpenAI._resolve_model_profile() は model_name を
-        # 内部テーブルへの完全一致で引くため、Bedrock Mantle 用の "openai." 接頭辞付き
-        # モデルID（例: "openai.gpt-5.6-luna"）では profile が解決できず空になる。
-        # 接頭辞なしのモデル名で profile だけを解決し、明示的に渡すことで回避する。
-        prf = init_chat_model("openai:gpt-5.6-luna", use_responses_api=True).profile
-        llm = init_chat_model("openai:openai.gpt-5.6-luna", use_responses_api=True, profile=prf)
-        latest_thread_id = find_latest_thread_id(store_conn.get_engine(), agent_id)
-        agent = agents.get_agent(
-            module_name, agent_id, latest_thread_id, llm, ctx, checkpointer, pg_store
-        )
-        lc_agent = agents.get_lc_agent(module_name, agent_id, llm, None, pg_store)
+        stateful_agent = agents.get_agent(module_name, agent_id, ctx)
 
         # フローを初期化
         dispatcher_channel = DispatcherChannel(
@@ -132,24 +85,20 @@ async def init_harness(
         discord_service = bot_ctx["discord_service"]
         discord_channel = DiscordChannel(service=discord_service)
         log_writer = workflow.LogWriter()
-        workflow.MergePipe([dispatcher_channel, discord_channel], agent)
-        workflow.BroadcastPipe(agent, [log_writer])
+        workflow.MergePipe([dispatcher_channel, discord_channel], stateful_agent)
+        workflow.BroadcastPipe(stateful_agent, [log_writer])
 
         # フローを起動・終了
-        logger.info(
-            f"Start Assistant Agent Loop (agent_id: {agent_id}, thread_id: {latest_thread_id})"
-        )
+        logger.info(f"Start Assistant Agent Loop (agent_id: {agent_id})")
         # 実行中の推論が Discord と DB を使い終わってから、各接続を閉じる。
-        stack.callback(pg_store.stop_ttl_sweeper)
         stack.push_async_callback(discord_service.stop)
-        stack.push_async_callback(agent.wait_until_stopped)
-        stack.callback(agent.stop)
+        stack.push_async_callback(stateful_agent.wait_until_stopped)
+        stack.callback(stateful_agent.stop)
         stack.callback(dispatcher_channel.stop)
-        pg_store.start_ttl_sweeper()
         discord_service.start()
-        agent.start()
+        stateful_agent.start()
         dispatcher_channel.start()
-        yield lc_agent, ctx | {"agent_id": agent_id}
+        yield stateful_agent.agent
 
 
 async def _amain(module_name: str = "sample", agent_id: str | None = None) -> None:
@@ -177,7 +126,7 @@ def main(
     overwrite_agent_id: str | None = typer.Option(
         None,
         "--overwrite_agent_id",
-        help="thread_id・backend namespace 等に使う agent_id（省略時は --agent の値）",
+        help="会話履歴・作業ディレクトリに使う agent_id（省略時は --agent の値）",
     ),
 ) -> None:
     """Solbot コマンドの処理本体（pyproject.toml の project.scripts が指す app 経由で呼ばれる）."""

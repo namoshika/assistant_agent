@@ -1,14 +1,13 @@
 import os
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import SecretStr
 from sqlalchemy import MetaData, text
@@ -18,13 +17,12 @@ from assistant_agent.entities import base, postgres
 from assistant_agent.entities.postgres import ChunkFields
 from assistant_agent.loaders import ObsidianLoader
 from assistant_agent.services import ObsidianRetriever
-from assistant_agent.services.retriever import RetrieverBase
 from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.fixture(scope="session", autouse=True)
-def setup() -> Iterator[None]:
-    """Mlflow."""
+def mlflow_run() -> Iterator[None]:
+    """結合テスト全体を1つの mlflow の run にまとめ、トレースを記録する."""
     import mlflow
 
     # トレース用設定（agent_server.py と同様。logger.exception() から mlflow のトレースIDを
@@ -60,43 +58,53 @@ def test_id() -> str:
 
 
 @pytest.fixture()
-def pg_entity_chk(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
-    """一意なテーブル名を持つチャンク Entity を生成しテーブルを作成する.
+def create_test_table(
+    pg_conn: PostgresStoreConnector, test_id: str
+) -> Iterator[Callable[[str, type, str], type]]:
+    """テスト専用のテーブルを持つ Entity を作る関数を返し、作ったテーブルをテスト終了時に削除する.
 
-    テスト終了後に作成したテーブルを DROP する。
+    関数の引数は、スキーマ名、列定義のクラス、テーブル名の接尾辞の順とする。テーブル名は
+    test_id を接頭辞とし、テストごとに一意にする。
     """
-
-    class _TestAppBase(DeclarativeBase):
-        metadata = MetaData("app")
-
-    class _TestChunkEntity(_TestAppBase, ChunkFields):
-        __tablename__ = f"{test_id}_vectors"
-
     engine = pg_conn.get_engine()
-    with engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    _TestAppBase.metadata.create_all(engine)
-    yield _TestChunkEntity
-    _TestAppBase.metadata.drop_all(engine)
+    created: list[MetaData] = []
+
+    def create(schema: str, fields: type, suffix: str) -> type:
+        class _TestBase(DeclarativeBase):
+            metadata = MetaData(schema)
+
+        class _TestEntity(_TestBase, fields):
+            __tablename__ = f"{test_id}_{suffix}"
+
+        _TestBase.metadata.create_all(engine)
+        created.append(_TestBase.metadata)
+        return _TestEntity
+
+    yield create
+    for metadata in reversed(created):
+        metadata.drop_all(engine)
 
 
 @pytest.fixture()
-def pg_entity_dispatch(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
-    """一意なテーブル名を持つ Dispatch Entity を生成しテーブルを作成する.
+def pg_entity_chk(
+    pg_conn: PostgresStoreConnector, create_test_table: Callable[[str, type, str], type]
+) -> type:
+    """テスト専用のテーブルを持つチャンク Entity を返す（pgvector 拡張を有効にする）."""
+    with pg_conn.get_engine().begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    return create_test_table("app", ChunkFields, "vectors")
 
-    テスト終了後に作成したテーブルを DROP する。
-    """
 
-    class _TestAppBase(DeclarativeBase):
-        metadata = MetaData("app")
+@pytest.fixture()
+def pg_entity_dispatch(create_test_table: Callable[[str, type, str], type]) -> type:
+    """テスト専用のテーブルを持つ Dispatch Entity を返す."""
+    return create_test_table("app", base.DispatchFields, "dispatches")
 
-    class _TestDispatchEntity(_TestAppBase, base.DispatchFields):
-        __tablename__ = f"{test_id}_dispatches"
 
-    engine = pg_conn.get_engine()
-    _TestAppBase.metadata.create_all(engine)
-    yield _TestDispatchEntity
-    _TestAppBase.metadata.drop_all(engine)
+@pytest.fixture()
+def pg_entity_history(create_test_table: Callable[[str, type, str], type]) -> type:
+    """テスト専用のテーブルを持つ会話履歴 Entity を返す."""
+    return create_test_table("app", base.HistoryFields, "histories")
 
 
 @pytest.fixture()
@@ -107,30 +115,23 @@ def docs_obs() -> list[Document]:
 
 @pytest.fixture()
 def llm() -> BaseChatModel:
-    """実際の Bedrock LLM に接続した ChatModel.
+    """実際の Gemini API に接続した ChatModel.
 
-    AWS_ACCESS_KEY_ID・AWS_SECRET_ACCESS_KEY 環境変数が必要。
+    AA_GEMINI_API_KEY 環境変数が必要。
     """
-    return ChatOpenAI(model="openai.gpt-5.6-luna", reasoning={"effort": "low"})
+    api_key = os.environ.get("AA_GEMINI_API_KEY")
+    if not api_key:
+        pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
+
+    return ChatGoogleGenerativeAI(
+        model="gemini-4-hydrogen", api_key=SecretStr(api_key), thinking_level="low"
+    )
 
 
 @pytest.fixture()
-def pg_entity_obs(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
-    """Vault テーブルの ORM エンティティクラスを生成しテーブルを作成する.
-
-    テスト終了後に作成したテーブルを DROP する。
-    """
-    engine = pg_conn.get_engine()
-
-    class _TestBase(DeclarativeBase):
-        metadata = MetaData("assets")
-
-    class _TestVaultRawEntity(_TestBase, postgres.ObsidianFields):
-        __tablename__ = f"{test_id}_raw"
-
-    _TestBase.metadata.create_all(engine)
-    yield _TestVaultRawEntity
-    _TestBase.metadata.drop_all(engine)
+def pg_entity_obs(create_test_table: Callable[[str, type, str], type]) -> type:
+    """テスト専用のテーブルを持つ Vault Entity を返す."""
+    return create_test_table("assets", postgres.ObsidianFields, "raw")
 
 
 @pytest.fixture()
@@ -157,65 +158,3 @@ def pg_retriever_obs(
     )
     retriever.initialize()
     return retriever
-
-
-@pytest.fixture()
-def pg_entity_smpl(pg_conn: PostgresStoreConnector, test_id: str) -> Iterator[type]:
-    """サンプル用 Vault テーブルの ORM エンティティクラスを生成しテーブルを作成する.
-
-    テスト終了後に作成したテーブルを DROP する。
-    """
-    engine = pg_conn.get_engine()
-
-    class _TestBase(DeclarativeBase):
-        metadata = MetaData("assets")
-
-    class _TestSampleEntity(_TestBase, postgres.DocumentFields):
-        __tablename__ = f"{test_id}_raw"
-
-    _TestBase.metadata.create_all(engine)
-    yield _TestSampleEntity
-    _TestBase.metadata.drop_all(engine)
-
-
-@pytest.fixture()
-def pg_retriever_base(
-    pg_conn: PostgresStoreConnector, pg_entity_smpl: type, pg_entity_chk: type
-) -> RetrieverBase:
-    """実際の PostgreSQL に接続した RetrieverBase.
-
-    AA_PG_CONNECTION_STRING と AA_GEMINI_API_KEY 環境変数が必要。
-    """
-    api_key = os.environ.get("AA_GEMINI_API_KEY")
-    if not api_key:
-        pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
-
-    retriever = RetrieverBase(
-        pg_conn,
-        pg_entity_smpl,
-        pg_entity_chk,
-        RecursiveCharacterTextSplitter(chunk_size=20, chunk_overlap=2),
-        GoogleGenerativeAIEmbeddings(
-            model="gemini-embedding-001",
-            api_key=SecretStr(api_key),
-        ),
-        set(),
-    )
-    retriever.initialize()
-    return retriever
-
-
-@pytest.fixture()
-def docs_base() -> list[Document]:
-    """RetrieverBase 結合テスト用サンプル（date メタデータ付き）."""
-    return [
-        Document(
-            id=f"base-doc-{i:02d}",
-            page_content=f"ベース検証用コンテンツ {i} " * 4,
-            metadata={
-                "file_path": f"base/{i:02d}.md",
-                "date": f"2026-0{i + 1}-01T00:00:00",
-            },
-        )
-        for i in range(3)
-    ]

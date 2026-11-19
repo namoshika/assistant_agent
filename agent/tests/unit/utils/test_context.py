@@ -20,7 +20,7 @@ def test_register_01():
     観点2: variant 省略時は "default" として登録されること
     """
 
-    # 試験準備・実施
+    # 試験実施
     @ContextRegistry.register("my_key")
     def _factory():
         return "value"
@@ -45,7 +45,7 @@ def test_register_02():
     def _factory():
         return "value"
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     with pytest.raises(ValueError) as exc_info:
 
         @ContextRegistry.register("my_key")
@@ -53,7 +53,7 @@ def test_register_02():
             return "dup"
 
     msg = str(exc_info.value)
-    # 観点1・2
+    # 観点1、2
     assert "my_key" in msg
     assert "default" in msg
 
@@ -90,11 +90,11 @@ def test_build_01():
     # 観点1
     assert isinstance(result_default, dict)
     assert result_default["key_a"] == "a_default"  # pyright: ignore[reportGeneralTypeIssues]
-    # 観点2
+    # 観点2: variants 指定で対応 variant の factory が選択されること
     assert result_variant["key_a"] == "a_v1"  # pyright: ignore[reportGeneralTypeIssues]
-    # 観点3
+    # 観点3: 未指定フィールドは "default" を使用すること
     assert result_variant["key_b"] == "b_default"  # pyright: ignore[reportGeneralTypeIssues]
-    # 観点4
+    # 観点4: **kwargs が factory にそのまま渡されること
     assert received_kwargs == {"x": 1, "y": 2}
 
 
@@ -110,12 +110,12 @@ def test_build_02():
     def _factory():
         return "value"
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     with pytest.raises(ValueError) as exc_info:
         ContextRegistry.build(variants={"key_a": "nonexistent"})
 
     msg = str(exc_info.value)
-    # 観点1・2
+    # 観点1、2
     assert "nonexistent" in msg
     assert "key_a" in msg
     assert "default" in msg

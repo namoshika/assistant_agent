@@ -84,3 +84,5 @@ async def _run(self) -> None:
 - `AgentInvocation` は当初 `input`・`config` を必須キーとする設計だったが、後日ADR-015（`docs/adr/20260731_015-agent-thread-id-ownership.md`）により `config` は除去され、`thread_id` は `Agent` の内部管理へ回帰した。Discord のスレッド分離（本 ADR の決定事項）もあわせて撤去されている。本 ADR は当時の設計判断の記録として残す
 - 本決定の詳細な要件・調査記録は `docs/experimental/20260704_autonomous_agent/` を参照
 - `Emitter`/`Receiver`/`BroadcastPipe`/`MergePipe` の疎結合な配線パターン自体は、ADR-015 以降も変わらず踏襲されている
+- ADR-019（`docs/adr/20261115_019-stateless-agent.md`）により、グラフの実行は会話履歴を持たない `Agent` が、受信・会話履歴の保存・応答の発信は `StatefulAgent`（`ActiveEmitter`・`Receiver` を継承）が担う構成に分かれた。ADR-015 は ADR-019 に置き換えられている
+- `CronChannel` はコミット `74dee90` で撤去された。予定に基づく発信は `DispatcherChannel`（`services/dispatcher.py`）が担う

@@ -64,3 +64,9 @@ class DispatchEntity(AppBase, base.DispatchFields):
     """base.DispatchFields をそのまま利用."""
 
     __tablename__ = "dispatches"
+
+
+class HistoryEntity(AppBase, base.HistoryFields):
+    """会話履歴と要約を保存する PostgreSQL テーブル."""
+
+    __tablename__ = "histories"

@@ -1,8 +1,12 @@
+import os
 from collections import defaultdict
+from collections.abc import Callable
 
 import pytest
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pydantic import SecretStr
 from pytest_mock import MockerFixture
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -11,6 +15,55 @@ from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
 from assistant_agent.services.retriever import RetrieverBase
 from assistant_agent.store import PostgresStoreConnector
+
+
+@pytest.fixture()
+def pg_entity_smpl(create_test_table: Callable[[str, type, str], type]) -> type:
+    """テスト専用のテーブルを持つサンプル用の Vault Entity を返す."""
+    return create_test_table("assets", postgres.DocumentFields, "raw")
+
+
+@pytest.fixture()
+def pg_retriever_base(
+    pg_conn: PostgresStoreConnector, pg_entity_smpl: type, pg_entity_chk: type
+) -> RetrieverBase:
+    """実際の PostgreSQL に接続した RetrieverBase.
+
+    AA_PG_CONNECTION_STRING と AA_GEMINI_API_KEY 環境変数が必要。
+    """
+    api_key = os.environ.get("AA_GEMINI_API_KEY")
+    if not api_key:
+        pytest.fail("AA_GEMINI_API_KEY が未設定のため失敗")
+
+    retriever = RetrieverBase(
+        pg_conn,
+        pg_entity_smpl,
+        pg_entity_chk,
+        RecursiveCharacterTextSplitter(chunk_size=20, chunk_overlap=2),
+        GoogleGenerativeAIEmbeddings(
+            model="gemini-embedding-001",
+            api_key=SecretStr(api_key),
+        ),
+        set(),
+    )
+    retriever.initialize()
+    return retriever
+
+
+@pytest.fixture()
+def docs_base() -> list[Document]:
+    """RetrieverBase 結合テスト用サンプル（date メタデータ付き）."""
+    return [
+        Document(
+            id=f"base-doc-{i:02d}",
+            page_content=f"ベース検証用コンテンツ {i} " * 4,
+            metadata={
+                "file_path": f"base/{i:02d}.md",
+                "date": f"2026-0{i + 1}-01T00:00:00",
+            },
+        )
+        for i in range(3)
+    ]
 
 
 @pytest.mark.integration
@@ -36,7 +89,7 @@ def test_search_chunks_01(
     pg_retriever_base.sync_chunks()
     doc = docs_base[0]
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     results = pg_retriever_base.search_chunks(doc.page_content[:20], top_k=10, filters=None)
     assert len(results) >= 1
@@ -58,7 +111,7 @@ def test_search_chunks_01(
     assert len(results_path) >= 1
     assert all("base/00" in d.metadata["file_path"] for d in results_path)
 
-    # 観点4
+    # 観点4: 同一 document_id のチャンクが重複除去されず、戻り値がそのまま返る
     results_dup = pg_retriever_base.search_chunks("ベース検証用コンテンツ", top_k=10, filters=None)
     document_ids = [d.metadata["document_id"] for d in results_dup]
     assert len(document_ids) == len(results_dup)
@@ -107,7 +160,7 @@ def test_get_documents_by_ids_01(
     results_mixed = pg_retriever_base.get_documents_by_ids([doc_a.id, "nonexistent-uuid"])
     assert [r.id for r in results_mixed] == [doc_a.id]
 
-    # 観点4
+    # 観点4: 空リストを渡すと空リストが返る
     assert pg_retriever_base.get_documents_by_ids([]) == []
 
 
@@ -156,7 +209,7 @@ def test_sync_chunks_01(
     _sync_all([unchanged_doc], engine, pg_entity_smpl, pg_retriever_base)
 
     # 結果検証
-    # 観点3
+    # 観点3: 一方の doc を削除すると、その doc の chunk だけが消える
     assert _get_chunks(engine, pg_entity_chk) == {unchanged_doc.id: before[unchanged_doc.id]}
 
 
@@ -183,7 +236,7 @@ def test_sync_chunks_02(
         GoogleGenerativeAIEmbeddings, "embed_documents", side_effect=RuntimeError("embed failed")
     )
 
-    # 試験実施・結果検証
+    # 試験実施、結果検証
     # 観点1
     with pytest.raises(RuntimeError, match="embed failed"):
         _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)

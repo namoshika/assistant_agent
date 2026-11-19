@@ -1,43 +1,29 @@
+from collections.abc import Callable
+
 import pytest
 from langchain_core.documents import Document
-from sqlalchemy import Engine, MetaData, insert, select
-from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
 
 from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
 from assistant_agent.store import PostgresStoreConnector
 
 
-@pytest.fixture()
-def pg_backlink_entity(pg_conn: PostgresStoreConnector):
-    """PostgreSQL 用バックリンクフィルタ検証テーブル."""
-    engine = pg_conn.get_engine()
-
-    class _TestBase(DeclarativeBase):
-        metadata = MetaData("assets")
-
-    class _TestEntity(_TestBase, postgres.ObsidianFields):
-        __tablename__ = "test_backlink_filter_pg"
-
-    with engine.begin() as conn:
-        _TestBase.metadata.create_all(conn)
-    yield _TestEntity, engine
-    with engine.begin() as conn:
-        _TestBase.metadata.drop_all(conn)
-
-
 class TestObsidianFields:
     @pytest.mark.integration
     def test_backlink_filter_01(
-        self, pg_backlink_entity: tuple[type[postgres.ObsidianFields], Engine]
+        self,
+        pg_conn: PostgresStoreConnector,
+        create_test_table: Callable[[str, type, str], type],
     ):
         """postgres.DocumentFields.backlink_filter が forward_links でフィルタできること.
 
         観点1: forward_links に document_id を含む行のみ返ること
         """
-        entity_cls, engine = pg_backlink_entity
-
         # 試験準備
+        engine = pg_conn.get_engine()
+        entity_cls = create_test_table("assets", postgres.ObsidianFields, "backlink_filter")
         with Session(engine) as session:
             session.execute(
                 insert(entity_cls),
@@ -67,7 +53,7 @@ class TestObsidianFields:
             ).all()
 
         # 結果検証
-        # 観点1
+        # 観点1: forward_links に document_id を含む行のみ返ること
         assert len(rows) == 1
         assert rows[0].document_id == "id-A"
 
@@ -96,7 +82,7 @@ class TestVaultUtils:
             metadata=note_a.metadata,
         )
 
-        # 試験実施（1回目）
+        # 試験実施
         VaultUtils.sync_docs([note_a, note_b, note_c], sa_engine, raw_entity)
 
         # 結果検証
@@ -111,11 +97,11 @@ class TestVaultUtils:
             assert row.file_path == note.metadata["file_path"]
         initial_hashes = {doc_id: row.document_content_hash for doc_id, row in raw_rows.items()}
 
-        # 試験実施（2回目: C を削除、A を変更、B はそのまま）
+        # 試験実施
         VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
 
         # 結果検証
-        # 観点2
+        # 観点2: A が更新され、C が削除され、B の内容が不変
         with Session(sa_engine) as session:
             raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
         assert note_a.id is not None
@@ -125,7 +111,7 @@ class TestVaultUtils:
         assert note_b.id is not None
         assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]
 
-        # 試験実施（3回目: B のメタデータのキー順だけを逆にする）
+        # 試験実施
         note_b_reordered = Document(
             id=note_b.id,
             page_content=note_b.page_content,
@@ -134,7 +120,7 @@ class TestVaultUtils:
         VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
 
         # 結果検証
-        # 観点3
+        # 観点3: B のメタデータのキー順だけを変えても B のハッシュが変わらない
         with Session(sa_engine) as session:
             raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
         assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]

@@ -7,6 +7,11 @@
             "label": "Launch DevServer",
             "type": "shell",
             "command": "uv run fastapi dev --host agent",
+            "options": {
+                "env": {
+                    "AA_AGENT_MODULE": "sample"
+                }
+            },
             "problemMatcher": [
                 "$python"
             ],

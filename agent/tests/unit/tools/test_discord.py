@@ -1,18 +1,11 @@
 from unittest.mock import MagicMock
 
 from langchain.agents import create_agent
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 import assistant_agent.tools.discord as tools
 from assistant_agent.services.discord import DiscordIncomingMessage, DiscordService
-
-
-class _FakeChatModel(GenericFakeChatModel):
-    """bind_tools() をサポートするダミーチャットモデル."""
-
-    def bind_tools(self, tools, **_):
-        return self
+from tests.helpers import fake_chat_model
 
 
 def test_discord_get_messages_01():
@@ -59,7 +52,10 @@ def test_discord_get_messages_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.discord_get_messages)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_get_messages],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -68,13 +64,13 @@ def test_discord_get_messages_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: service.get_messages(channel_id, limit) が正しい引数で呼ばれること
     m_service.run_on_event_loop.assert_called_once_with(m_service.get_messages, 111, 5)
-    # 観点2
+    # 観点2: 取得した各メッセージの内容が ToolMessage.content に含まれること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "こんにちは" in tool_msg.content
     assert "よろしくお願いします" in tool_msg.content
-    # 観点3
+    # 観点3: ToolMessage.artifact が service.get_messages() の返り値と一致すること
     assert tool_msg.artifact is messages
 
 
@@ -99,7 +95,10 @@ def test_discord_send_message_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.discord_send_message)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_send_message],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -108,11 +107,11 @@ def test_discord_send_message_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: service.send_message(channel_id, content, suppress_embeds) が正しい引数で呼ばれること
     m_service.run_on_event_loop.assert_called_once_with(
         m_service.send_message, 111, "hello", suppress_embeds=True
     )
-    # 観点2
+    # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
 
@@ -143,7 +142,10 @@ def test_discord_mention_user_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.discord_mention_user)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_mention_user],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -152,11 +154,11 @@ def test_discord_mention_user_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: service.mention_user() が正しい引数で呼ばれること
     m_service.run_on_event_loop.assert_called_once_with(
         m_service.mention_user, 111, 222, "hello", suppress_embeds=True
     )
-    # 観点2
+    # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
 
@@ -187,7 +189,10 @@ def test_discord_reply_message_01():
             }
         ],
     )
-    agent = _make_agent(ai_msg, tools.discord_reply_message)
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_reply_message],
+    )
 
     # 試験実施
     result = agent.invoke(
@@ -196,23 +201,46 @@ def test_discord_reply_message_01():
     )
 
     # 結果検証
-    # 観点1
+    # 観点1: service.reply_message() が正しい引数で呼ばれること
     m_service.run_on_event_loop.assert_called_once_with(
         m_service.reply_message, 111, 333, "hello", suppress_embeds=True
     )
-    # 観点2
+    # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
 
 
-def _make_agent(tool_calls_msg: AIMessage, *tools):
-    """テスト用エージェントを生成するヘルパー."""
-    fake_llm = _FakeChatModel(
-        messages=iter(
-            [
-                tool_calls_msg,
-                AIMessage(content="完了しました。"),
-            ]
-        )
+def test_discord_get_messages_03():
+    """取得に失敗した場合、エラー文字列だけが返ることを確認.
+
+    観点1: ToolMessage.content が例外メッセージであること
+    """
+    # 試験準備
+    m_service = MagicMock(spec=DiscordService)
+    m_service.run_on_event_loop = MagicMock(side_effect=RuntimeError("接続できません"))
+    ai_msg = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "discord_get_messages",
+                "args": {"channel_id": "111", "limit": 5},
+                "id": "1",
+                "type": "tool_call",
+            }
+        ],
     )
-    return create_agent(model=fake_llm, tools=list(tools))
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_get_messages],
+    )
+
+    # 試験実施
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="直近のメッセージを見せて")]},
+        context={"discord_service": m_service},
+    )
+
+    # 結果検証
+    tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
+    # 観点1
+    assert "接続できません" in tool_msg.content

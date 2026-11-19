@@ -1,179 +1,130 @@
-import asyncio
 import os
-import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 import pytest
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from langchain_core.messages import BaseMessage, HumanMessage
+from pytest_mock import MockerFixture
 
 from assistant_agent import agents
-from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation, Receiver
-from assistant_agent.utils.workflow import BroadcastPipe
+from assistant_agent.utils.absclass import HistoryStore
+from assistant_agent.utils.context import CommonContext
+from assistant_agent.utils.workflow import StatefulAgent
+from tests.helpers import fake_chat_model
+
+_REPLY_TIMEOUT_SECONDS = 5
 
 
-class _FakeChatModel(GenericFakeChatModel):
-    def bind_tools(self, tools: Any, **_: Any) -> _FakeChatModel:
-        return self
-
-
-class _DummyActiveEmitter(ActiveEmitter):
-    def start(self) -> None:
-        pass
-
-    def stop(self) -> None:
-        pass
-
-
-class _DummyReceiver(Receiver):
-    def __init__(self, event: asyncio.Event):
-        self.received: list[AgentInvocation] = []
-        self._event = event
-
-    def on_received(self, invocation: AgentInvocation) -> None:
-        self.received.append(invocation)
-        self._event.set()
+@pytest.fixture()
+def isolated_profile_dir(mocker: MockerFixture, tmp_path: Path) -> Path:
+    """AA_PROFILE_DIR をテストごとの一時ディレクトリに差し替え、そのパスを返す."""
+    mocker.patch.dict(os.environ, {"AA_PROFILE_DIR": str(tmp_path)})
+    return tmp_path
 
 
 @pytest.mark.parametrize("module_name", ["sample", "holo", "rune"])
-async def test_get_agent_01(module_name: str) -> None:
-    """各エージェントを get_agent() 経由で生成・実行できることを確認.
+async def test_get_agent_01(
+    mocker: MockerFixture,
+    module_name: str,
+    history_store: HistoryStore,
+    receive_reply: Callable[[StatefulAgent, BaseMessage, float], Awaitable[BaseMessage]],
+) -> None:
+    """指定されたエージェントが応答し、履歴を記録すること.
 
-    観点1: 指定した module_name の Agent が応答を配信すること
-    観点2: thread_id が module_name を prefix に持つこと
+    観点1: 指定されたエージェントが応答すること
+    観点2: 入力と応答がエージェントの履歴に保存されること
     """
     # 試験準備
-    llm = _FakeChatModel(messages=iter([AIMessage(content="こんにちは。")]))
-    checkpointer = InMemorySaver()
-    agent = agents.get_agent(module_name, module_name, None, llm, {}, checkpointer, InMemoryStore())
-    source = _DummyActiveEmitter()
-    BroadcastPipe(source, [agent])
-    received_event = asyncio.Event()
-    received = _DummyReceiver(received_event)
-    agent.receiver = received
+    mocker.patch(
+        "assistant_agent.agents.init_chat_model", return_value=fake_chat_model("こんにちは。")
+    )
+    context = cast(CommonContext, {"history_service": history_store})
+    stateful_agent = agents.get_agent(module_name, module_name, context)
+    message = HumanMessage("こんにちは")
 
     # 試験実施
-    agent.start()
-    source.emit(
-        AgentInvocation(input={"messages": [HumanMessage(content="こんにちは。")]}, context={})
-    )
-    await asyncio.wait_for(received_event.wait(), timeout=5)
+    reply = await receive_reply(stateful_agent, message, _REPLY_TIMEOUT_SECONDS)
 
     # 結果検証
     # 観点1
-    assert len(received.received) == 1
+    assert reply.text == "こんにちは。"
     # 観点2
-    checkpoints = [c async for c in checkpointer.alist(None)]
-    assert len(checkpoints) > 0
-    thread_id = checkpoints[0].config["configurable"]["thread_id"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
-    assert thread_id.startswith(f"{module_name}:")
+    _, records = history_store.load(module_name)
+    assert [row.message for row in records] == [message, reply]
 
 
 def test_get_agent_02() -> None:
-    """get_agent() が存在しない module_name に対し ValueError を送出することを確認.
-
-    観点1: 存在しない module_name を指定すると ValueError が送出されること
-    """
-    # 試験準備
-    llm = _FakeChatModel(messages=iter([AIMessage(content="こんにちは。")]))
-
+    """未登録のエージェントを指定すると例外を送出すること."""
     # 試験実施、結果検証
-    # 観点1
     with pytest.raises(ValueError, match="no-such-agent"):
-        agents.get_agent(
-            "no-such-agent", "no-such-agent", None, llm, {}, InMemorySaver(), InMemoryStore()
-        )
+        agents.get_agent("no-such-agent", "no-such-agent", {})
 
 
-async def test_get_agent_03() -> None:
-    """get_agent() が agent_id を module_name と独立に扱うことを確認.
+async def test_get_agent_03(
+    mocker: MockerFixture,
+    history_store: HistoryStore,
+    receive_reply: Callable[[StatefulAgent, BaseMessage, float], Awaitable[BaseMessage]],
+) -> None:
+    """モジュール名とは別の agent_id を履歴の保存先に使うこと.
 
-    観点1: module_name と異なる agent_id を指定すると、返る Agent の agent_id が
-        指定した agent_id（module_name ではない）と一致すること
+    観点1: 指定した agent_id の履歴に、入力と応答が保存されること
+    観点2: モジュール名の履歴には保存されないこと
     """
     # 試験準備
-    llm = _FakeChatModel(messages=iter([AIMessage(content="こんにちは。")]))
-    checkpointer = InMemorySaver()
-
-    # 試験実施
-    agent = agents.get_agent("sample", "custom-id", None, llm, {}, checkpointer, InMemoryStore())
-    source = _DummyActiveEmitter()
-    BroadcastPipe(source, [agent])
-    received_event = asyncio.Event()
-    received = _DummyReceiver(received_event)
-    agent.receiver = received
-    agent.start()
-    source.emit(
-        AgentInvocation(input={"messages": [HumanMessage(content="こんにちは。")]}, context={})
+    mocker.patch(
+        "assistant_agent.agents.init_chat_model", return_value=fake_chat_model("こんにちは。")
     )
-    await asyncio.wait_for(received_event.wait(), timeout=5)
-
-    # 結果検証
-    # 観点1
-    checkpoints = [c async for c in checkpointer.alist(None)]
-    assert len(checkpoints) > 0
-    thread_id = checkpoints[0].config["configurable"]["thread_id"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
-    assert thread_id.startswith("custom-id:")
-
-
-def test_get_lc_agent_01() -> None:
-    """get_lc_agent() の CompiledStateGraph が応答し、agent_id が backend へ伝播することを確認.
-
-    観点1: sample モジュールを指定して得た CompiledStateGraph に invoke() で入力すると、
-        実グラフの応答が返ること
-    観点2: agent_id 固有の backend ディレクトリ（build_backend() が作成する agent_{agent_id}）が
-        用意されること
-    """
-    # 試験準備
-    llm = _FakeChatModel(messages=iter([AIMessage(content="こんにちは。")]))
-    agent_id = f"test-{uuid.uuid4().hex}"
-    profile_dir = Path(os.environ["AA_PROFILE_DIR"])
+    context = cast(CommonContext, {"history_service": history_store})
+    stateful_agent = agents.get_agent("sample", "custom-id", context)
 
     # 試験実施
-    lc_agent = agents.get_lc_agent("sample", agent_id, llm, None, InMemoryStore())
-    result = lc_agent.invoke({"messages": [HumanMessage(content="こんにちは。")]})
+    await receive_reply(stateful_agent, HumanMessage("こんにちは"), _REPLY_TIMEOUT_SECONDS)
 
     # 結果検証
     # 観点1
-    assert result["messages"][-1].content
+    _, records = history_store.load("custom-id")
+    assert len(records) == 2
     # 観点2
-    assert (profile_dir / f"agent_{agent_id}").is_dir()
+    assert history_store.load("sample") == (None, [])
 
 
-def test_get_lc_agent_02() -> None:
-    """get_lc_agent() が存在しない module_name に対し ValueError を送出することを確認.
+def test_build_llm_01(mocker: MockerFixture) -> None:
+    """チャットモデルを生成して返すこと.
 
-    観点1: 存在しない module_name を指定すると ValueError が送出されること
+    観点1: init_chat_model() が返したモデルを返すこと
     """
     # 試験準備
-    llm = _FakeChatModel(messages=iter([AIMessage(content="こんにちは。")]))
+    mocker.patch.dict(os.environ, {"AA_GEMINI_API_KEY": "dummy-key"})
+    model = mocker.Mock()
+    mocker.patch("assistant_agent.agents.init_chat_model", return_value=model)
 
-    # 試験実施、結果検証
+    # 試験実施
+    result = agents.build_llm()
+
+    # 結果検証
     # 観点1
-    with pytest.raises(ValueError, match="no-such-agent"):
-        agents.get_lc_agent("no-such-agent", "no-such-agent", llm, None, InMemoryStore())
+    assert result is model
 
 
-def test_build_backend_01() -> None:
-    """build_backend() が agent_id 毎・skills 共有でファイル操作をルーティングすることを確認.
+def test_build_stateless_agent_01(mocker: MockerFixture, isolated_profile_dir: Path) -> None:
+    """グラフがエージェント固有の作業領域と共有のスキル領域を使うこと.
 
     観点1: "/" 配下への書き込みが agent_id 固有のディレクトリに保存されること
     観点2: "/skills/" 配下への書き込みが全エージェント共有のディレクトリに保存されること
     """
     # 試験準備
-    agent_id = f"test-{uuid.uuid4().hex}"
-    profile_dir = Path(os.environ["AA_PROFILE_DIR"])
+    mocker.patch("assistant_agent.agents.init_chat_model", return_value=fake_chat_model())
+    create_graph = mocker.spy(agents, "create_deep_agent")
 
     # 試験実施
-    backend = agents.build_backend(agent_id)
+    agents.build_stateless_agent("sample", {}, "システムプロンプト", "SampleAgent")
+    backend = create_graph.call_args.kwargs["backend"]
     backend.write("/note.txt", "agent-scoped")
     backend.write("/skills/shared-note.txt", "shared")
 
     # 結果検証
     # 観点1
-    assert (profile_dir / f"agent_{agent_id}" / "note.txt").read_text() == "agent-scoped"
+    assert (isolated_profile_dir / "agent_sample" / "note.txt").read_text() == "agent-scoped"
     # 観点2
-    assert (profile_dir / "skills" / "shared-note.txt").read_text() == "shared"
+    assert (isolated_profile_dir / "skills" / "shared-note.txt").read_text() == "shared"

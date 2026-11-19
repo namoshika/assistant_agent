@@ -1,33 +1,8 @@
-import uuid
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import MetaData
-from sqlalchemy.orm import DeclarativeBase
 
-from assistant_agent.entities import postgres
 from assistant_agent.loaders import ObsidianLoader
-from assistant_agent.store import PostgresStoreConnector
-
-
-@pytest.fixture()
-def pg_vault_tables(
-    pg_conn: PostgresStoreConnector,
-) -> Iterator[type[postgres.DocumentFields]]:
-    """テスト専用の raw テーブルを作成し、テスト後に DROP する."""
-    engine = pg_conn.get_engine()
-    vault_name = f"test_{uuid.uuid4().hex[:8]}"
-
-    class _TestBase(DeclarativeBase):
-        metadata = MetaData("assets")
-
-    class _TestRawEntity(_TestBase, postgres.DocumentFields):
-        __tablename__ = f"{vault_name}_raw"
-
-    _TestBase.metadata.create_all(engine)
-    yield _TestRawEntity
-    _TestBase.metadata.drop_all(engine)
 
 
 @pytest.mark.integration
@@ -65,6 +40,6 @@ def test_load_01():
         assert isinstance(doc.metadata["forward_links"], list)
         # 観点6
         assert doc.id is not None
-    # 観点5
+    # 観点5: forward_links が空でない Document が 1 件以上存在する
     has_links = any(len(doc.metadata["forward_links"]) > 0 for doc in docs)
     assert has_links, "forward_links が空でない doc が 1 件もない"
