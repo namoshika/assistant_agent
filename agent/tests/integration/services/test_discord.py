@@ -96,3 +96,28 @@ async def test_on_message_01(discord_service: DiscordService, discord_channel_id
     # 結果検証
     # 観点1
     assert message.content == content
+
+
+@pytest.mark.integration
+async def test_on_message_02(discord_service: DiscordService, discord_channel_id: int):
+    """返信の投稿を受信したとき、返信先の message_id が取得できるか確認.
+
+    観点1: reply_message() で返信した投稿を受信すると、
+        reply_to_message_id が返信先の message_id と一致すること
+    """
+    # 試験準備
+    received: asyncio.Queue = asyncio.Queue()
+    original = await discord_service.send_message(
+        discord_channel_id, f"integration-test-{uuid.uuid4().hex[:8]}"
+    )
+    discord_service.set_message_handler(received.put_nowait)
+
+    # 試験実施
+    await discord_service.reply_message(
+        discord_channel_id, original.message_id, f"integration-test-{uuid.uuid4().hex[:8]}"
+    )
+    message = await asyncio.wait_for(received.get(), timeout=30)
+
+    # 結果検証
+    # 観点1
+    assert message.reply_to_message_id == original.message_id

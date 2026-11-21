@@ -3,7 +3,12 @@ import itertools
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
-from assistant_agent.services.dispatcher import Dispatch, DispatcherChannel, DispatcherService
+from assistant_agent.services.dispatcher import (
+    DISPATCHER_CHANNEL_DESCRIPTION,
+    Dispatch,
+    DispatcherChannel,
+    DispatcherService,
+)
 from assistant_agent.utils.absclass import AgentInvocation, Receiver
 
 
@@ -49,7 +54,8 @@ class TestDispatcherChannel:
         """単発予定登録後、start() で emit() されることを確認.
 
         観点1: 単発予定（invoke() 等）を登録した DispatcherService を渡して start() すると、
-          登録した prompt を content に持つ AgentInvocation が emit() されること
+          登録した prompt とチャネルの情報（channel、final_response、description）を
+          content に持つ AgentInvocation が emit() されること
         観点2: emit される AgentInvocation の context["request_id"] が空でない文字列であること
         観点3: emit される AgentInvocation の context["agent_id"] が登録した Dispatch.agent_id と
           一致すること
@@ -80,7 +86,11 @@ class TestDispatcherChannel:
         # 観点1
         received.on_received.assert_called_once()
         emitted: AgentInvocation = received.on_received.call_args[0][0]
-        assert "test" in emitted["input"]["messages"][-1].content
+        content = emitted["input"]["messages"][-1].content
+        assert "test" in content
+        assert "channel: dispatcher" in content
+        assert "final_response: RESPONSE_ACTIVITY_LOG" in content
+        assert f"description: {DISPATCHER_CHANNEL_DESCRIPTION}" in content
         # 観点2
         assert isinstance(emitted["context"]["request_id"], str)  # pyright: ignore[reportTypedDictNotRequiredAccess]
         assert emitted["context"]["request_id"] != ""  # pyright: ignore[reportTypedDictNotRequiredAccess]

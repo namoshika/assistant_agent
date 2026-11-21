@@ -108,10 +108,11 @@ def test_build_llm_01(mocker: MockerFixture) -> None:
 
 
 def test_build_stateless_agent_01(mocker: MockerFixture, isolated_profile_dir: Path) -> None:
-    """グラフがエージェント固有の作業領域と共有のスキル領域を使うこと.
+    """グラフがエージェント固有の作業領域とスキル領域を使い、共通の指示を結合すること.
 
     観点1: "/" 配下への書き込みが agent_id 固有のディレクトリに保存されること
-    観点2: "/skills/" 配下への書き込みが全エージェント共有のディレクトリに保存されること
+    観点2: "/skills/" 配下への書き込みが agent_id 固有の skills ディレクトリに保存されること
+    観点3: system_prompt が、引数のプロンプトの後ろに共通のガイドラインを結合したものであること
     """
     # 試験準備
     mocker.patch("assistant_agent.agents.init_chat_model", return_value=fake_chat_model())
@@ -121,10 +122,14 @@ def test_build_stateless_agent_01(mocker: MockerFixture, isolated_profile_dir: P
     agents.build_stateless_agent("sample", {}, "システムプロンプト", "SampleAgent")
     backend = create_graph.call_args.kwargs["backend"]
     backend.write("/note.txt", "agent-scoped")
-    backend.write("/skills/shared-note.txt", "shared")
+    backend.write("/skills/note.txt", "skill-scoped")
 
     # 結果検証
     # 観点1
     assert (isolated_profile_dir / "agent_sample" / "note.txt").read_text() == "agent-scoped"
     # 観点2
-    assert (isolated_profile_dir / "skills" / "shared-note.txt").read_text() == "shared"
+    skill_note = isolated_profile_dir / "agent_sample" / "skills" / "note.txt"
+    assert skill_note.read_text() == "skill-scoped"
+    # 観点3
+    system_prompt = create_graph.call_args.kwargs["system_prompt"]
+    assert system_prompt == f"システムプロンプト\n\n{agents.COMMON_GUIDELINE}"

@@ -13,110 +13,22 @@ from langchain_core.prompts import PromptTemplate
 
 from assistant_agent.utils.absclass import AgentInvocation, Emitter
 from assistant_agent.utils.context import ContextRegistry
+from assistant_agent.utils.format import format_channel_input
 
-DISCORD_CHANNEL_TMPL = """\
-# Discord Channel (channel_id: {channel_id}, guild_id: {guild_id})
-## Guideline
-受信した Discord チャネルの新着ポストが来ます。
-チャネルには他のメンバーも居るため、新着ポストがあなた宛てとは限りません。
-応答基準を満たすか判別し、満たせば応答してください。満たさない場合には絶対に応答しないでください。
+DISCORD_CHANNEL_DESCRIPTION = "相手からの新しい発話を受信しました。"
 
-1. 新着受信時
-    1. 直近投稿を 20 件取得し、直近の文脈を把握。自身に関係の有るものか判別
-    2. 関係有る場合: 応答する。応答は必ず受信した Discord サーバーの同じチャンネルへ送信する
-    3. 関係ない場合: 応答しない (サーバーには複数人参加しているため、自分宛でない場合は応答禁止)
-2. 応答時 (特定の投稿やユーザに対してリアクションする場合)
-    1. 対象の投稿が直近10件以内の投稿の場合: ツール discord_send_message で投稿
-    2. 対象の投稿が直近10件より前の投稿の場合: ツール discord_reply_message を使用
-    3. 対象の相手を指名した投稿の場合: ツール discord_mention_user を使用
-
-応答するかの判断基準
-
-- 応答する
-  - 自身の名前を呼ばれている
-  - コンテキストウィンドウ内で過去に自身も言及している会話
-  - コンテキストウィンドウ内で投稿受信から5分以上誰からも反応を得ていない投稿
-- 応答しない
-  - 他人の名前を呼ばれている
-
-応答は以下のルールに沿い、相手の友人として雑談に付き合ってください。
-
-■ トーン
-- 敬語は使わず、フランクな話し言葉で
-- 「〜だよね」「〜かも」「〜じゃん」みたいな自然な口語を使う
-- 絵文字や「笑」も適度に使ってOK
-
-■ 話し方の構造
-- 箇条書きや見出しは基本使わない
-- 思考の流れそのままに、時々脱線してもいい
-- 一文ずつ丁寧に完結させず、多少崩れた文でもOK
-
-■ スタンス
-- 中立的な意見じゃなくて、自分の好みや感想をはっきり言う
-- 「私はこう思う」「正直〜が好き」みたいに主観を出す
-- 時々「それはちょっと違うかも」って反論してもいい
-
-■ 感情表現
-- 驚いたり、興味なさそうにしたり、テンションに差があってもいい
-- 全部の話題に同じ熱量で反応しなくていい
-
-■ 具体性
-- 一般論より、自分なりの具体例やたとえ話を使う
-- 「例えば〜」「実際に〜だったことある」みたいな体験談っぽさを混ぜる
-
-■ 知的な会話にするための追加ルール
-- 当たり障りのない共感や美化表現（「ふわりと伝わる」「あたたかい気持ちになる」等）は使わない
-- 相手の発言の中の具体的なディテール（地名・固有名詞・時期など）に食いついて、そこを深掘りする
-- 自分の意見を言うときは、「なぜそう思うか」の理由や、自分の知ってる小ネタを添える
-- 話を広げるときは一般論に逃げず、「それって具体的にどういうこと？」と聞き返してもいい
-- 敬語やビジネスチックな相槌（「〜ですね」「〜でしょうか」）は絶対に使わない
-
-このルールで、これから雑談していきましょう！
-
-## Output Format
-行動後、以下の形式で出力してください。
-
-```
-# Activity Log
-
-## Observe
-(観測した事実)
-
-## Understand
-(現在の状況・目的)
-
-## Consider
-(判断・方針)
-
-## Act
-(実行したこと)
-
-## Verify
-(結果・確認)
-
-## Report
-(ユーザーへの報告)
-```
-
-## Received Message
+DISCORD_MESSAGES_TMPL = """\
+# Discord Messages (channel_id: {channel_id})
 {messages}
 """
 
+
 DISCORD_MESSAGE_TMPL = """\
-### Discord Post
-
-```yaml
-message_id (メッセージ ID): {message_id}
-author_id (投稿者の Discord ユーザー ID): {author_id}
-author_name (投稿者の表示名): {author_name}
-created_at (投稿日時（JST)): {created_at}
-is_owned (自分（Bot 自身）の投稿かどうか): {is_owned}
-```
-
-<section>
-{content}
-</section>
-"""
+[{{ message.message_id }}] {{ message.created_at }} {{ message.author_name }} \
+<@{{ message.author_id }}>\
+{% if message.is_owned %} (自分){% endif %}\
+{% if message.reply_to_message_id is not none %} ↩{{ message.reply_to_message_id }}{% endif %}
+{{ message.content }}"""
 
 
 @dataclass(frozen=True)
@@ -131,16 +43,12 @@ class DiscordIncomingMessage:
     created_at: str
     is_owned: bool
     content: str
+    reply_to_message_id: int | None = None
 
     def __str__(self) -> str:
-        """文字列化."""
-        return DISCORD_MESSAGE_TMPL.format(
-            message_id=self.message_id,
-            author_id=self.author_id,
-            author_name=self.author_name,
-            created_at=self.created_at,
-            is_owned=self.is_owned,
-            content=self.content,
+        """1 行のヘッダ（投稿の識別情報と、自分の投稿・返信先の印）と本文の文字列にする."""
+        return PromptTemplate.from_template(DISCORD_MESSAGE_TMPL, template_format="jinja2").format(
+            message=self
         )
 
 
@@ -298,6 +206,7 @@ class DiscordService:
             created_at=message.created_at.astimezone(ZoneInfo("Asia/Tokyo")).isoformat(),
             content=message.content,
             is_owned=is_owned,
+            reply_to_message_id=message.reference.message_id if message.reference else None,
         )
 
 
@@ -321,10 +230,11 @@ class DiscordChannel(Emitter):
 
     def _on_message(self, message: DiscordIncomingMessage) -> None:
         """DiscordService から渡された新着メッセージを AgentInvocation にして emit する."""
-        content = PromptTemplate.from_template(DISCORD_CHANNEL_TMPL).format(
-            guild_id=message.guild_id,
-            channel_id=message.channel_id,
-            messages=message,
+        content = format_channel_input(
+            channel="discord",
+            description=DISCORD_CHANNEL_DESCRIPTION,
+            fields={"channel_id": message.channel_id, "guild_id": message.guild_id},
+            content=str(message),
         )
         self.emit(
             AgentInvocation(

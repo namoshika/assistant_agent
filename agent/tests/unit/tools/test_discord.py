@@ -15,6 +15,7 @@ def test_discord_get_messages_01():
     観点2: 取得した各メッセージの内容が ToolMessage.content に含まれること
         （装飾的な書式は試験範囲外とする）
     観点3: ToolMessage.artifact が service.get_messages() の返り値と一致すること
+    観点4: ToolMessage.content にチャンネル ID が含まれること
     """
     # 試験準備
     messages = [
@@ -72,6 +73,43 @@ def test_discord_get_messages_01():
     assert "よろしくお願いします" in tool_msg.content
     # 観点3: ToolMessage.artifact が service.get_messages() の返り値と一致すること
     assert tool_msg.artifact is messages
+    # 観点4: ToolMessage.content にチャンネル ID が含まれること
+    assert "111" in tool_msg.content
+
+
+def test_discord_get_messages_02():
+    """引数 limit を省略した場合、既定値 10 で取得されることを確認.
+
+    観点1: service.get_messages(channel_id, limit) が limit=10 で呼ばれること
+    """
+    # 試験準備
+    m_service = MagicMock(spec=DiscordService)
+    m_service.run_on_event_loop = MagicMock(return_value=[])
+    ai_msg = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "discord_get_messages",
+                "args": {"channel_id": "111"},
+                "id": "1",
+                "type": "tool_call",
+            }
+        ],
+    )
+    agent = create_agent(
+        model=fake_chat_model(ai_msg, "完了しました。"),
+        tools=[tools.discord_get_messages],
+    )
+
+    # 試験実施
+    agent.invoke(
+        {"messages": [HumanMessage(content="直近のメッセージを見せて")]},
+        context={"discord_service": m_service},
+    )
+
+    # 結果検証
+    # 観点1
+    m_service.run_on_event_loop.assert_called_once_with(m_service.get_messages, 111, 10)
 
 
 def test_discord_send_message_01():

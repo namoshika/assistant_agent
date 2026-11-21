@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -6,7 +7,12 @@ import discord
 import pytest
 from pytest_mock import MockerFixture
 
-from assistant_agent.services.discord import DiscordChannel, DiscordIncomingMessage, DiscordService
+from assistant_agent.services.discord import (
+    DISCORD_CHANNEL_DESCRIPTION,
+    DiscordChannel,
+    DiscordIncomingMessage,
+    DiscordService,
+)
 from assistant_agent.utils.absclass import AgentInvocation, Receiver
 
 
@@ -29,6 +35,7 @@ class TestDiscordService:
         raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
         raw_message.content = "hello"
         raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        raw_message.reference = None
 
         async def _history(limit: int):
             yield raw_message
@@ -91,6 +98,7 @@ class TestDiscordService:
         raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
         raw_message.content = "hello"
         raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        raw_message.reference = None
         channel = MagicMock(spec=discord.TextChannel)
         channel.send = AsyncMock(return_value=raw_message)
         client.get_channel.return_value = channel
@@ -141,6 +149,7 @@ class TestDiscordService:
         raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
         raw_message.content = "hello"
         raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        raw_message.reference = None
         channel = MagicMock(spec=discord.TextChannel)
         channel.send = AsyncMock(return_value=raw_message)
         client.get_channel.return_value = channel
@@ -192,6 +201,7 @@ class TestDiscordService:
         raw_message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
         raw_message.content = "hello"
         raw_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        raw_message.reference = None
         message.reply = AsyncMock(return_value=raw_message)
         channel = MagicMock(spec=discord.TextChannel)
         channel.fetch_message = AsyncMock(return_value=message)
@@ -251,6 +261,7 @@ class TestDiscordService:
         other_message.id = 444
         other_message.content = "hello"
         other_message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        other_message.reference = None
 
         # 試験実施
         await service.on_message(other_message)
@@ -275,6 +286,7 @@ class TestDiscordService:
         own_message = MagicMock(spec=discord.Message)
         own_message.author = bot_user
         own_message.guild = MagicMock(id=111)
+        own_message.reference = None
 
         # 試験実施
         await service.on_message(own_message)
@@ -315,6 +327,39 @@ class TestDiscordService:
         handler.assert_called_once()
         invocation: DiscordIncomingMessage = handler.call_args[0][0]
         assert invocation.is_owned is True
+
+    async def test_on_message_02(self, mocker: MockerFixture):
+        """on_message() が返信の投稿の返信先 message_id をハンドラへ渡すことを確認.
+
+        観点1: 返信の投稿は、ハンドラへ渡される reply_to_message_id に返信先の message_id が入ること
+        観点2: 返信でない投稿（reference が None）は reply_to_message_id が None であること
+        """
+        # 試験準備
+        client = mocker.patch("discord.Client").return_value
+        client.user = MagicMock(spec=discord.ClientUser, id=999)
+        service = DiscordService(token="dummy-token")
+        handler = MagicMock()
+        service.set_message_handler(handler)
+        message = MagicMock(spec=discord.Message)
+        message.author = MagicMock(spec=discord.Member, id=222, display_name="Other User")
+        message.guild = MagicMock(id=111)
+        message.channel = MagicMock(id=333)
+        message.id = 444
+        message.content = "hello"
+        message.created_at = datetime(2026, 8, 1, 12, 34, 56, tzinfo=UTC)
+        message.reference = MagicMock(spec=discord.MessageReference, message_id=555)
+
+        # 試験実施
+        await service.on_message(message)
+        message.reference = None
+        await service.on_message(message)
+
+        # 結果検証
+        replied, not_replied = (call.args[0] for call in handler.call_args_list)
+        # 観点1
+        assert replied.reply_to_message_id == 555
+        # 観点2
+        assert not_replied.reply_to_message_id is None
 
     def test_guild_ids_01(self, mocker: MockerFixture):
         """guild_ids が参加中サーバー ID のリストとして返すことを確認.
@@ -449,6 +494,48 @@ class TestDiscordService:
         assert result == [{"guild_id": 999, "channel_id": 111}]
 
 
+class TestDiscordIncomingMessage:
+    def test_str_01(self):
+        """__str__() が 1 行のヘッダと本文からなる文字列を返すことを確認.
+
+        観点1: 1 行目のヘッダに message_id、投稿日時、投稿者名、<@投稿者 ID> が含まれ、
+            2 行目以降が本文であること
+        観点2: is_owned が真の場合のみヘッダに (自分) が付くこと
+        観点3: reply_to_message_id がある場合のみヘッダに ↩ と返信先 ID が付くこと
+        """
+        # 試験準備
+        message = DiscordIncomingMessage(
+            guild_id=111,
+            channel_id=222,
+            message_id=333,
+            author_id=444,
+            author_name="Some User",
+            is_owned=False,
+            created_at="2026-08-01T21:34:56+09:00",
+            content="hello\nworld",
+        )
+
+        # 試験実施
+        header, *body = str(message).split("\n")
+
+        # 結果検証
+        # 観点1
+        assert header == "[333] 2026-08-01T21:34:56+09:00 Some User <@444>"
+        assert body == ["hello", "world"]
+
+        # 試験実施
+        owned_header = str(replace(message, is_owned=True)).split("\n")[0]
+        replied_header = str(replace(message, reply_to_message_id=555)).split("\n")[0]
+
+        # 結果検証
+        # 観点2
+        assert owned_header == f"{header} (自分)"
+        assert "(自分)" not in header
+        # 観点3
+        assert replied_header == f"{header} ↩555"
+        assert "↩" not in header
+
+
 class TestDiscordChannel:
     def test_init_01(self):
         """__init__() が service.set_message_handler() へ自身の on_message を登録することを確認.
@@ -470,7 +557,8 @@ class TestDiscordChannel:
 
         観点1: content を持つ AgentInvocation が emit されること
         観点2: emit される AgentInvocation が期待通りであること
-            content: guild_id・channel_id・本文が生成された文字列に含まれること
+            content: チャネルの情報（channel、final_response、description、channel_id、guild_id）と
+                本文が含まれること
             context["request_id"]: 空でない文字列であること
         """
         # 試験準備
@@ -498,8 +586,11 @@ class TestDiscordChannel:
         # 観点2
         invocation: AgentInvocation = received.on_received.call_args[0][0]
         content = invocation["input"]["messages"][-1].content
-        assert "111" in content
-        assert "222" in content
+        assert "channel: discord" in content
+        assert "final_response: RESPONSE_ACTIVITY_LOG" in content
+        assert f"description: {DISCORD_CHANNEL_DESCRIPTION}" in content
+        assert "guild_id: 111" in content
+        assert "channel_id: 222" in content
         assert "hello" in content
         assert isinstance(invocation["context"]["request_id"], str)  # pyright: ignore[reportTypedDictNotRequiredAccess]
         assert invocation["context"]["request_id"] != ""  # pyright: ignore[reportTypedDictNotRequiredAccess]

@@ -6,7 +6,7 @@ from langchain_core.prompts import PromptTemplate
 from pydantic import BaseModel, Field
 
 from assistant_agent.services.discord import (
-    DISCORD_CHANNEL_TMPL,
+    DISCORD_MESSAGES_TMPL,
     DiscordIncomingMessage,
     DiscordService,
 )
@@ -18,7 +18,9 @@ class DiscordContext(TypedDict):
 
 class GetMessagesInput(BaseModel):
     channel_id: str = Field(description="取得対象チャンネルの Discord チャンネル ID")
-    limit: int = Field(default=20, description="取得する直近メッセージの最大件数")
+    limit: int = Field(
+        default=10, description="会話履歴に無い文脈を補うために取得する直近メッセージの最大件数"
+    )
 
 
 @tool(args_schema=GetMessagesInput, response_format="content_and_artifact")
@@ -29,18 +31,18 @@ def discord_get_messages(
 ) -> tuple[str, list[DiscordIncomingMessage] | None]:
     """指定チャンネルの直近メッセージ一覧を取得する.
 
-    各メッセージには次の項目が付与される。
-    - author_id: 投稿者の Discord ユーザー ID
-    - author_name: 投稿者の表示名
-    - is_owned: 自分（Bot 自身）の投稿かどうか
-    - created_at: 投稿日時（JST の ISO8601 文字列）
+    会話履歴に無い文脈を補う場合にのみ使う。履歴にある投稿の再取得には使わない。
+
+    各メッセージは 1 行のヘッダと本文からなる。
+    ヘッダは `[message_id] 投稿日時(JST) 投稿者名 <@投稿者の Discord ユーザー ID>` の形式で、
+    次の印が付くことがある。
+    - (自分): 自分（Bot 自身）の投稿
+    - ↩message_id: 返信の場合の返信先の message_id
     """
     service = runtime.context["discord_service"]
     try:
         messages = service.run_on_event_loop(service.get_messages, int(channel_id), limit)
-        content = PromptTemplate.from_template(DISCORD_CHANNEL_TMPL).format(
-            desc="指定した Discord チャネルの直近ポスト",
-            guild_id=None,
+        content = PromptTemplate.from_template(DISCORD_MESSAGES_TMPL).format(
             channel_id=channel_id,
             messages="\n".join(str(m) for m in messages),
         )

@@ -1,5 +1,5 @@
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import yaml
 from langchain_core.documents import Document
@@ -56,4 +56,49 @@ def format_doc_list(
         docs=documents,
         extract_title=extract_title,
         extract_meta=extract_meta,
+    )
+
+
+# --------------------------------
+# Utils: format_channel_input
+# --------------------------------
+_CHANNEL_INPUT_TMPL = """\
+# Channel
+
+```yaml
+channel: {{ channel }}
+final_response: RESPONSE_ACTIVITY_LOG
+{% if description -%}
+description: {{ description }}
+{% endif -%}
+{% for key, value in (fields or {}).items() -%}
+{{ key }}: {{ value }}
+{% endfor -%}
+```
+
+# Input
+
+{{ content }}"""
+
+
+def format_channel_input(
+    channel: str,
+    content: str,
+    description: str | None = None,
+    fields: Mapping[str, str | int] | None = None,
+) -> str:
+    """チャネルの入力を、チャネルの情報（YAML）と入力本文の2節に整形する.
+
+    Args:
+        channel: チャネルの種類。
+        content: 入力本文。
+        description: 入力が何であるかの説明。
+        fields: チャネルの情報として追加する項目。値は YAML として解釈できる整数か文字列にする。
+
+    """
+    return PromptTemplate.from_template(_CHANNEL_INPUT_TMPL, template_format="jinja2").format(
+        channel=channel,
+        content=content,
+        description=description,
+        fields=fields,
     )

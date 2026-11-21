@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 from deepagents import create_deep_agent
-from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
+from deepagents.backends import LocalShellBackend
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_tavily import (
@@ -190,9 +190,7 @@ def build_stateless_agent(
     profile_dir = Path(os.path.expanduser(os.getenv("AA_PROFILE_DIR", "~/.assistant_agent/")))
     profile_dir = profile_dir.resolve()
     agent_dir = profile_dir / f"agent_{agent_id}"
-    skills_dir = profile_dir / "skills"
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    skills_dir.mkdir(parents=True, exist_ok=True)
+    (agent_dir / "skills").mkdir(parents=True, exist_ok=True)
 
     backend = LocalShellBackend(agent_dir, inherit_env=True)
     inference_llm = build_llm(model)
@@ -201,7 +199,7 @@ def build_stateless_agent(
         tools=COMMON_TOOLS,
         skills=["/skills"],
         backend=backend,
-        system_prompt=system_prompt,
+        system_prompt=f"{system_prompt}\n\n{COMMON_GUIDELINE}",
         context_schema=CommonContext,
         name=name,
     )

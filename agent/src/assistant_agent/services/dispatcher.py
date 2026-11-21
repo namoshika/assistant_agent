@@ -8,7 +8,6 @@ from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import HumanMessage
-from langchain_core.prompts import PromptTemplate
 from sqlalchemy import Engine, delete, func, literal_column, select, update
 from sqlalchemy.orm import Session
 
@@ -17,37 +16,9 @@ from assistant_agent.entities.postgres import DispatchEntity
 from assistant_agent.store import PostgresStoreConnector
 from assistant_agent.utils.absclass import ActiveEmitter, AgentInvocation
 from assistant_agent.utils.context import ContextRegistry
+from assistant_agent.utils.format import format_channel_input
 
-DISPATCHER_CHANNEL_TMPL = """\
-# Dispatcher Channel
-## Guideline
-イベントを受信しました。行動後、以下の形式で出力してください。
-
-```
-# Activity Log
-
-## Observe
-(観測した事実)
-
-## Understand
-(現在の状況・目的)
-
-## Consider
-(判断・方針)
-
-## Act
-(実行したこと)
-
-## Verify
-(結果・確認)
-
-## Report
-(ユーザーへの報告)
-```
-
-## Received Dispatch
-{dispatch}
-"""
+DISPATCHER_CHANNEL_DESCRIPTION = "イベントを受信しました。"
 
 DISPATCHER_DISPATCH_TMPL = """\
 ### Dispatch
@@ -286,8 +257,10 @@ class DispatcherChannel(ActiveEmitter):
             try:
                 for dispatch in self._service.pop_dispatch(datetime.now(UTC), self._agent_ids):
                     try:
-                        prompt = PromptTemplate.from_template(DISPATCHER_CHANNEL_TMPL).format(
-                            dispatch=dispatch.to_str(True)
+                        prompt = format_channel_input(
+                            channel="dispatcher",
+                            description=DISPATCHER_CHANNEL_DESCRIPTION,
+                            content=dispatch.to_str(True),
                         )
                         invocation = AgentInvocation(
                             input={"messages": [HumanMessage(content=prompt)]},
