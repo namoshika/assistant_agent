@@ -45,7 +45,9 @@ def test_discord_get_messages_01(llm: BaseChatModel) -> None:
                 HumanMessage(content="チャンネル ID 123456789 の直近のメッセージを取得して")
             ]
         },
-        context=cast(DiscordContext, {"discord_service": m_service}),
+        context=cast(
+            DiscordContext, {"discord_services": {"agent": m_service}, "agent_id": "agent"}
+        ),
     )
 
     # 結果検証
@@ -73,7 +75,9 @@ def test_discord_send_message_01(llm: BaseChatModel) -> None:
     # 試験実施
     result = agent.invoke(
         {"messages": [HumanMessage(content="チャンネル ID 123456789 へ「おはよう」と投稿して")]},
-        context=cast(DiscordContext, {"discord_service": m_service}),
+        context=cast(
+            DiscordContext, {"discord_services": {"agent": m_service}, "agent_id": "agent"}
+        ),
     )
 
     # 結果検証
@@ -106,7 +110,9 @@ def test_discord_mention_user_01(llm: BaseChatModel) -> None:
                 )
             ]
         },
-        context=cast(DiscordContext, {"discord_service": m_service}),
+        context=cast(
+            DiscordContext, {"discord_services": {"agent": m_service}, "agent_id": "agent"}
+        ),
     )
 
     # 結果検証
@@ -141,7 +147,9 @@ def test_discord_reply_message_01(llm: BaseChatModel) -> None:
                 )
             ]
         },
-        context=cast(DiscordContext, {"discord_service": m_service}),
+        context=cast(
+            DiscordContext, {"discord_services": {"agent": m_service}, "agent_id": "agent"}
+        ),
     )
 
     # 結果検証

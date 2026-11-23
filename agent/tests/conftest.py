@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from langchain_core.messages import BaseMessage
+from mlflow.tracing import disable
 
 from assistant_agent.utils.absclass import AgentInvocation, Receiver
 from assistant_agent.utils.workflow import StatefulAgent
@@ -20,6 +21,16 @@ def profile_dir(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     os.environ["AA_PROFILE_DIR"] = str(profile_dir)
     yield profile_dir
     del os.environ["AA_PROFILE_DIR"]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def disable_tracing() -> None:
+    """テスト全体で mlflow のトレースを無効にする.
+
+    トレースは、アプリを通常に起動したときだけ記録する。無効にしないと、@mlflow.trace が付いた
+    コードを呼ぶテストが、実サーバー（.env の追跡先）へトレースを送る。
+    """
+    disable()
 
 
 @pytest.fixture()

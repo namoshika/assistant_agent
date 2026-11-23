@@ -13,7 +13,8 @@ from assistant_agent.services.discord import (
 
 
 class DiscordContext(TypedDict):
-    discord_service: DiscordService
+    agent_id: str
+    discord_services: dict[str, DiscordService]
 
 
 class GetMessagesInput(BaseModel):
@@ -39,7 +40,7 @@ def discord_get_messages(
     - (自分): 自分（Bot 自身）の投稿
     - ↩message_id: 返信の場合の返信先の message_id
     """
-    service = runtime.context["discord_service"]
+    service = _get_service(runtime)
     try:
         messages = service.run_on_event_loop(service.get_messages, int(channel_id), limit)
         content = PromptTemplate.from_template(DISCORD_MESSAGES_TMPL).format(
@@ -50,7 +51,7 @@ def discord_get_messages(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to get Discord messages")
-        return str(ex), None
+        return f"{type(ex).__name__}: {ex}", None
 
 
 @tool
@@ -63,7 +64,7 @@ def discord_send_message(
     ),
 ) -> str:
     """指定チャンネルへメッセージを投稿する. ※この関数を呼び出さない限り、テキスト出力はユーザーに届かない."""  # noqa: E501
-    service = runtime.context["discord_service"]
+    service = _get_service(runtime)
     try:
         service.run_on_event_loop(
             service.send_message, int(channel_id), content, suppress_embeds=suppress_embeds
@@ -72,7 +73,7 @@ def discord_send_message(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to send Discord message")
-        return str(ex)
+        return f"{type(ex).__name__}: {ex}"
 
 
 @tool
@@ -90,7 +91,7 @@ def discord_mention_user(
     メンションは本関数が自動で付与するため、content にメンション（例: <@user_id>）を含めないこと。
     含めるとメンションが重複する。
     """
-    service = runtime.context["discord_service"]
+    service = _get_service(runtime)
     try:
         service.run_on_event_loop(
             service.mention_user,
@@ -103,7 +104,7 @@ def discord_mention_user(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to mention Discord user")
-        return str(ex)
+        return f"{type(ex).__name__}: {ex}"
 
 
 @tool
@@ -117,7 +118,7 @@ def discord_reply_message(
     ),
 ) -> str:
     """指定メッセージへ返信する."""
-    service = runtime.context["discord_service"]
+    service = _get_service(runtime)
     try:
         service.run_on_event_loop(
             service.reply_message,
@@ -130,4 +131,9 @@ def discord_reply_message(
     except Exception as ex:
         logger = logging.getLogger(__name__)
         logger.exception("Failed to reply to Discord message")
-        return str(ex)
+        return f"{type(ex).__name__}: {ex}"
+
+
+def _get_service(runtime: ToolRuntime[DiscordContext]) -> DiscordService:
+    """実行中のエージェントの agent_id に対応する DiscordService を返す."""
+    return runtime.context["discord_services"][runtime.context["agent_id"]]

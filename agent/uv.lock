@@ -171,7 +171,6 @@ dependencies = [
     { name = "pandas" },
     { name = "pydantic" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "typer" },
 ]
 
 [package.optional-dependencies]
@@ -207,7 +206,6 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.48" },
-    { name = "typer", specifier = ">=0.19" },
 ]
 provides-extras = ["dbx"]
 

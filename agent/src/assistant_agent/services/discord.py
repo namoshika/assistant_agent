@@ -8,9 +8,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import discord
+import mlflow
 from langchain_core.messages import HumanMessage
 from langchain_core.prompts import PromptTemplate
 
+from assistant_agent.config import Config
 from assistant_agent.utils.absclass import AgentInvocation, Emitter
 from assistant_agent.utils.context import ContextRegistry
 from assistant_agent.utils.format import format_channel_input
@@ -55,8 +57,8 @@ class DiscordIncomingMessage:
 class DiscordService:
     """discord.py の Bot クライアントに対する実処理（送信・取得・接続制御）をまとめたクラス."""
 
-    def __init__(self, token: str | None, *, ignore_own_messages: bool = True):
-        """token（Bot トークン）を保持し discord.Client を構成する（token は None も許容）.
+    def __init__(self, token: str, *, ignore_own_messages: bool = True):
+        """token（Bot トークン）を保持し discord.Client を構成する.
 
         ignore_own_messages は on_message() が Bot 自身の発言を無視するかどうかを制御する
         （デフォルト True。結合テストが自分自身の投稿で受信を検証する用途にのみ False を渡す）。
@@ -98,8 +100,6 @@ class DiscordService:
         """接続を開始する（起動済みなら何もしない）."""
         if self._task is not None and not self._task.done():
             return
-        if self._token is None:
-            raise RuntimeError("AA_DISCORD_BOT_TOKEN が未設定のため Discord へ接続できません。")
         if self._client.is_closed():
             self._client.clear()
 
@@ -148,39 +148,39 @@ class DiscordService:
             raise
         return result.result()
 
+    @mlflow.trace(span_type="RETRIEVER")
     async def get_messages(self, channel_id: int, limit: int = 20) -> list[DiscordIncomingMessage]:
         """指定チャンネルの直近メッセージ一覧を取得する."""
-        channel = self._client.get_channel(channel_id)
-        assert isinstance(channel, discord.TextChannel)
+        channel = self._get_text_channel(channel_id)
         return [self._to_incoming_message(msg) async for msg in channel.history(limit=limit)]
 
+    @mlflow.trace(span_type="TOOL")
     async def send_message(
         self, channel_id: int, content: str, *, suppress_embeds: bool = False
     ) -> DiscordIncomingMessage:
         """指定チャンネルへメンションなしでメッセージを投稿する."""
-        channel = self._client.get_channel(channel_id)
-        assert isinstance(channel, discord.TextChannel)
+        channel = self._get_text_channel(channel_id)
         return self._to_incoming_message(
             await channel.send(content, suppress_embeds=suppress_embeds)
         )
 
+    @mlflow.trace(span_type="TOOL")
     async def reply_message(
         self, channel_id: int, message_id: int, content: str, *, suppress_embeds: bool = False
     ) -> DiscordIncomingMessage:
         """指定メッセージへ返信する."""
-        channel = self._client.get_channel(channel_id)
-        assert isinstance(channel, discord.TextChannel)
+        channel = self._get_text_channel(channel_id)
         message = await channel.fetch_message(message_id)
         return self._to_incoming_message(
             await message.reply(content, suppress_embeds=suppress_embeds)
         )
 
+    @mlflow.trace(span_type="TOOL")
     async def mention_user(
         self, channel_id: int, user_id: int, content: str, *, suppress_embeds: bool = False
     ) -> DiscordIncomingMessage:
         """指定チャンネルへユーザーへのメンション付きメッセージを投稿する."""
-        channel = self._client.get_channel(channel_id)
-        assert isinstance(channel, discord.TextChannel)
+        channel = self._get_text_channel(channel_id)
         return self._to_incoming_message(
             await channel.send(f"<@{user_id}> {content}", suppress_embeds=suppress_embeds)
         )
@@ -192,6 +192,26 @@ class DiscordService:
             for ch in self._client.get_all_channels()
             if isinstance(ch, discord.TextChannel)
         ]
+
+    def _get_text_channel(self, channel_id: int) -> discord.TextChannel:
+        """指定 ID のテキストチャンネルを返す.
+
+        Raises:
+            ValueError: チャンネルが存在しない、またはこの bot から見えない場合。
+            TypeError: チャンネルがテキストチャンネルではない場合。
+        """
+        channel = self._client.get_channel(channel_id)
+        if channel is None:
+            raise ValueError(
+                f"Discord のチャンネルが見つかりません。存在しないか、この bot から見えません "
+                f"(channel_id: {channel_id})"
+            )
+        if not isinstance(channel, discord.TextChannel):
+            raise TypeError(
+                f"Discord のチャンネルがテキストチャンネルではありません "
+                f"(channel_id: {channel_id}, 種類: {type(channel).__name__})"
+            )
+        return channel
 
     def _to_incoming_message(self, message: discord.Message) -> DiscordIncomingMessage:
         """discord.Message を discord.py 非依存の DiscordIncomingMessage へ変換する."""
@@ -210,14 +230,26 @@ class DiscordService:
         )
 
 
-@ContextRegistry.register("discord_service")
-def build(**_: Any) -> DiscordService:
-    """DiscordService を生成する（AA_DISCORD_BOT_TOKEN 未設定時は未接続状態のまま返す）."""
+@ContextRegistry.register("discord_services")
+def build(config: Config, **_: Any) -> dict[str, DiscordService]:
+    """agent_id ごとの bot トークンで DiscordService を生成し、agent_id をキーとする辞書を返す.
+
+    トークンは環境変数 `AA_DISCORD_TOKEN_{AGENT_ID}`（agent_id を大文字にした名前）から取得する。
+    未設定の場合は、他の環境変数へフォールバックせず、その agent_id を辞書に入れない
+    （そのエージェントは Discord なしで起動する）。
+    """
     logger = logging.getLogger(__name__)
-    token = os.getenv("AA_DISCORD_BOT_TOKEN")
-    if token is None:
-        logger.warning("AA_DISCORD_BOT_TOKEN が未設定のため、Discord 機能は利用できません。")
-    return DiscordService(token=token)
+    services: dict[str, DiscordService] = {}
+    for agent_id in config.agents:
+        name = f"AA_DISCORD_TOKEN_{agent_id.upper()}"
+        token = os.getenv(name)
+        if token is None:
+            logger.warning(
+                f"環境変数 {name} が未設定のため、agent_id {agent_id} は Discord なしで起動します。"
+            )
+            continue
+        services[agent_id] = DiscordService(token=token)
+    return services
 
 
 class DiscordChannel(Emitter):

@@ -1,17 +1,20 @@
 import asyncio
+import os
 from dataclasses import replace
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import discord
 import pytest
 from pytest_mock import MockerFixture
 
+from assistant_agent.config import Config
 from assistant_agent.services.discord import (
     DISCORD_CHANNEL_DESCRIPTION,
     DiscordChannel,
     DiscordIncomingMessage,
     DiscordService,
+    build,
 )
 from assistant_agent.utils.absclass import AgentInvocation, Receiver
 
@@ -64,9 +67,10 @@ class TestDiscordService:
         client.get_channel.assert_called_once_with(111)
 
     async def test_get_messages_02(self, mocker: MockerFixture):
-        """指定チャンネルがテキストチャンネルでない場合、AssertionError を送出することを確認.
+        """テキストチャンネルでない場合、チャンネル ID を含む TypeError を送出することを確認.
 
-        観点1（R002）: get_channel() の戻り値が discord.TextChannel でなければ例外送出されること
+        観点1（R002）: get_channel() の戻り値が discord.TextChannel でなければ、チャンネル ID を含む
+            メッセージの TypeError が送出されること
         """
         # 試験準備
         client = mocker.patch("discord.Client").return_value
@@ -75,7 +79,7 @@ class TestDiscordService:
 
         # 試験実施、結果検証
         # 観点1
-        with pytest.raises(AssertionError):
+        with pytest.raises(TypeError, match="111"):
             await service.get_messages(111)
 
     async def test_send_message_01(self, mocker: MockerFixture):
@@ -129,6 +133,22 @@ class TestDiscordService:
         # 観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         channel.send.assert_called_once_with("hello", suppress_embeds=True)
 
+    async def test_send_message_02(self, mocker: MockerFixture):
+        """指定チャンネルを取得できない場合、チャンネル ID を含む ValueError を送出することを確認.
+
+        観点1: get_channel() の戻り値が None の場合、チャンネル ID を含むメッセージの ValueError が
+            送出されること
+        """
+        # 試験準備
+        client = mocker.patch("discord.Client").return_value
+        service = DiscordService(token="dummy-token")
+        client.get_channel.return_value = None
+
+        # 試験実施、結果検証
+        # 観点1
+        with pytest.raises(ValueError, match="111"):
+            await service.send_message(111, "hello")
+
     async def test_mention_user_01(self, mocker: MockerFixture):
         """mention_user() がメンション形式の文字列を送信し、戻り値を返すことを確認.
 
@@ -179,6 +199,22 @@ class TestDiscordService:
         # 結果検証
         # 観点4: suppress_embeds=True を指定すると、そのまま channel.send() に渡ること
         channel.send.assert_called_once_with("<@222> hello", suppress_embeds=True)
+
+    async def test_mention_user_02(self, mocker: MockerFixture):
+        """指定チャンネルを取得できない場合、チャンネル ID を含む ValueError を送出することを確認.
+
+        観点1: get_channel() の戻り値が None の場合、チャンネル ID を含むメッセージの ValueError が
+            送出されること
+        """
+        # 試験準備
+        client = mocker.patch("discord.Client").return_value
+        service = DiscordService(token="dummy-token")
+        client.get_channel.return_value = None
+
+        # 試験実施、結果検証
+        # 観点1
+        with pytest.raises(ValueError, match="111"):
+            await service.mention_user(111, 222, "hello")
 
     async def test_reply_message_01(self, mocker: MockerFixture):
         """reply_message() が指定メッセージへ reply() し、戻り値を返すことを確認.
@@ -233,6 +269,22 @@ class TestDiscordService:
         # 結果検証
         # 観点4: suppress_embeds=True を指定すると、そのまま message.reply() に渡ること
         message.reply.assert_called_once_with("hello", suppress_embeds=True)
+
+    async def test_reply_message_02(self, mocker: MockerFixture):
+        """指定チャンネルを取得できない場合、チャンネル ID を含む ValueError を送出することを確認.
+
+        観点1: get_channel() の戻り値が None の場合、チャンネル ID を含むメッセージの ValueError が
+            送出されること
+        """
+        # 試験準備
+        client = mocker.patch("discord.Client").return_value
+        service = DiscordService(token="dummy-token")
+        client.get_channel.return_value = None
+
+        # 試験実施、結果検証
+        # 観点1
+        with pytest.raises(ValueError, match="111"):
+            await service.reply_message(111, 333, "hello")
 
     async def test_on_message_01(self, mocker: MockerFixture):
         """on_message() が自分自身の発言・DM を無視し、それ以外はハンドラへ変換して渡すことを確認.
@@ -409,22 +461,6 @@ class TestDiscordService:
         assert task.cancelled()
         client.__aexit__.assert_awaited_once()
 
-    async def test_start_02(self, mocker: MockerFixture):
-        """Token が未設定（None）のとき start() が RuntimeError を送出することを確認.
-
-        観点1: client.start() を呼ばず RuntimeError が送出されること
-        """
-        # 試験準備
-        client = mocker.patch("discord.Client").return_value
-        service = DiscordService(token=None)
-        client.start = AsyncMock()
-
-        # 試験実施、結果検証
-        # 観点1
-        with pytest.raises(RuntimeError):
-            service.start()
-        client.start.assert_not_called()
-
     async def test_start_03(self, mocker: MockerFixture, caplog: pytest.LogCaptureFixture):
         """Discord のログイン失敗がログに記録されることを確認.
 
@@ -594,3 +630,35 @@ class TestDiscordChannel:
         assert "hello" in content
         assert isinstance(invocation["context"]["request_id"], str)  # pyright: ignore[reportTypedDictNotRequiredAccess]
         assert invocation["context"]["request_id"] != ""  # pyright: ignore[reportTypedDictNotRequiredAccess]
+
+
+def test_build_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture):
+    """agent_id ごとの環境変数のトークンで、agent_id をキーとする DiscordService の辞書を作ること.
+
+    観点1: agent_id を大文字にした名前の環境変数のトークンで DiscordService が生成されること
+    観点2: 環境変数が未設定の場合、AA_DISCORD_BOT_TOKEN が設定されていても、その agent_id が
+        辞書に含まれず、警告ログが出ること
+    """
+    # 試験準備
+    config = Config(mode="MULTI", agents={"rune": {}, "holo2": {}})
+    m_service = mocker.patch("assistant_agent.services.discord.DiscordService")
+    mocker.patch.dict(
+        os.environ, {"AA_DISCORD_TOKEN_RUNE": "token-rune", "AA_DISCORD_TOKEN_HOLO2": "token-holo2"}
+    )
+
+    # 試験実施
+    result_set = build(config)
+    del os.environ["AA_DISCORD_TOKEN_RUNE"]
+    del os.environ["AA_DISCORD_TOKEN_HOLO2"]
+    os.environ["AA_DISCORD_BOT_TOKEN"] = "token-bot"
+    result_unset = build(config)
+
+    # 結果検証
+    # 観点1: agent_id を大文字にした名前の環境変数のトークンで DiscordService が生成されること
+    assert m_service.call_args_list[:2] == [call(token="token-rune"), call(token="token-holo2")]
+    assert result_set == {"rune": m_service.return_value, "holo2": m_service.return_value}
+    # 観点2: 環境変数が未設定の場合、その agent_id が辞書に含まれず、警告ログが出ること
+    assert m_service.call_count == 2
+    assert result_unset == {}
+    assert "AA_DISCORD_TOKEN_RUNE" in caplog.text
+    assert "AA_DISCORD_TOKEN_HOLO2" in caplog.text

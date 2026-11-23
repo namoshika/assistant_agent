@@ -20,11 +20,10 @@ async def test_amain_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture)
     観点2: init_harness() が返す Agent の invoke() が実グラフの応答を返すこと
     """
     # 試験準備
-    agent_id = f"test-agent-{uuid.uuid4().hex[:8]}"
     expected_response = f"DISPATCH_OK_{uuid.uuid4().hex[:8]}"
     dispatch = Dispatch(
         dispatch_id="test-dispatch",
-        agent_id=agent_id,
+        agent_id="sample",
         prompt=f"最終応答に {expected_response} をそのまま含めてください。",
         interval_seconds=-1,
         run_at=datetime.now(ZoneInfo("Asia/Tokyo")),
@@ -35,11 +34,11 @@ async def test_amain_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture)
     caplog.set_level(logging.DEBUG, logger="assistant_agent.utils.workflow")
 
     # 試験実施
-    async with agent_bot.init_harness("sample", agent_id) as agent:
+    async with agent_bot.init_harness("SAMPLE") as agents:
         await asyncio.sleep(65)
         result = await asyncio.wait_for(
             asyncio.to_thread(
-                agent.invoke,
+                agents[0].invoke,
                 [HumanMessage(content="こんにちは。自己紹介してください。")],
             ),
             timeout=60,

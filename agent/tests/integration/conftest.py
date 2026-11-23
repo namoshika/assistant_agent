@@ -1,7 +1,6 @@
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -18,23 +17,6 @@ from assistant_agent.entities.postgres import ChunkFields
 from assistant_agent.loaders import ObsidianLoader
 from assistant_agent.services import ObsidianRetriever
 from assistant_agent.store import PostgresStoreConnector
-
-
-@pytest.fixture(scope="session", autouse=True)
-def mlflow_run() -> Iterator[None]:
-    """結合テスト全体を1つの mlflow の run にまとめ、トレースを記録する."""
-    import mlflow
-
-    # トレース用設定（agent_server.py と同様。logger.exception() から mlflow のトレースIDを
-    # 参照できるようにするため、常駐プロセスでも autolog を有効化する）
-    mlflow.set_experiment(experiment_name="agent-rag")
-    mlflow.openai.autolog()  # pyright: ignore[reportPrivateImportUsage]
-    mlflow.gemini.autolog()  # pyright: ignore[reportPrivateImportUsage]
-    mlflow.langchain.autolog(run_tracer_inline=True)  # pyright: ignore[reportPrivateImportUsage]
-
-    session_id = f"pytest-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
-    with mlflow.start_run(run_name=session_id):
-        yield
 
 
 @pytest.fixture()

@@ -15,7 +15,8 @@ FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS prod
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/app/.venv \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    AA_MODE=MULTI
 
 WORKDIR /app
 

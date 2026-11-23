@@ -45,6 +45,11 @@ class Agent:
         self._agent_id = agent_id
         self._context = context.copy()
 
+    @property
+    def agent_id(self) -> str:
+        """このエージェントの識別子を返す."""
+        return self._agent_id
+
     def invoke(
         self, messages: Sequence[BaseMessage], context: InvocationContext | None = None
     ) -> list[BaseMessage]:

@@ -222,6 +222,18 @@ class TestAgent:
             agent.invoke([])
         graph.invoke.assert_not_called()
 
+    def test_agent_id_01(self):
+        """コンストラクタに渡した agent_id を返すこと.
+
+        観点1: agent_id がコンストラクタに渡した値と一致すること
+        """
+        # 試験準備
+        agent = Agent(MagicMock(spec=CompiledStateGraph), {}, "sample")
+
+        # 試験実施、結果検証
+        # 観点1
+        assert agent.agent_id == "sample"
+
 
 class TestStatefulAgent:
     async def test_on_received_01(

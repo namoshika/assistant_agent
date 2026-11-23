@@ -12,11 +12,11 @@ from assistant_agent.services.discord import DiscordService
 async def discord_service() -> AsyncIterator[DiscordService]:
     """実際の Discord Bot トークンで接続した DiscordService.
 
-    AA_DISCORD_BOT_TOKEN・AA_DISCORD_CHANNEL_ID 環境変数が必要。
+    AA_DISCORD_TOKEN_SAMPLE・AA_DISCORD_CHANNEL_ID 環境変数が必要。
     """
-    token = os.environ.get("AA_DISCORD_BOT_TOKEN")
+    token = os.environ.get("AA_DISCORD_TOKEN_SAMPLE")
     if not token:
-        pytest.fail("AA_DISCORD_BOT_TOKEN が未設定のため失敗")
+        pytest.fail("AA_DISCORD_TOKEN_SAMPLE が未設定のため失敗")
 
     # ignore_own_messages=False: test_on_message_01 が自分自身（Bot）の投稿で
     # 受信を検証するため。send_message/get_messages/list_channels には影響しない

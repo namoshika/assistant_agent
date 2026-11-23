@@ -294,7 +294,8 @@ def test_setup_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base
     観点1: run_at が過去の単発予定は setup() 呼び出し後に list_dispatch() から消えること
     観点2: run_at が未来の単発予定は残ること
     観点3: run_at が過去の繰り返し予定は削除されず残ること
-    観点4: 他のエージェントの期限切れ単発予定は残ること
+    観点4: 対象外のエージェントの期限切れ単発予定は残ること
+    観点5: 複数のエージェントを指定した場合、それぞれの期限切れ単発予定が削除されること
     """
     # 試験準備
     service = DispatcherService(dispatch_entity=pg_entity_dispatch, sa_engine=pg_conn.get_engine())
@@ -316,9 +317,12 @@ def test_setup_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base
     other_dispatch = service.invoke(
         "agent-b", "stale", now - timedelta(seconds=10), DispatcherService.ONE_SHOT
     )
+    stale_dispatch_c = service.invoke(
+        "agent-c", "stale", now - timedelta(seconds=10), DispatcherService.ONE_SHOT
+    )
 
     # 試験実施
-    service.setup("agent-a")
+    service.setup(["agent-a", "agent-c"])
 
     # 結果検証
     remaining_ids = {d.dispatch_id for d in service.list_dispatch("agent-a")}
@@ -328,8 +332,10 @@ def test_setup_01(pg_conn: PostgresStoreConnector, pg_entity_dispatch: type[base
     assert future_dispatch.dispatch_id in remaining_ids
     # 観点3: run_at が過去の繰り返し予定は削除されず残ること
     assert repeat_dispatch.dispatch_id in remaining_ids
-    # 観点4: 他のエージェントの期限切れ単発予定は残ること
+    # 観点4: 対象外のエージェントの期限切れ単発予定は残ること
     assert service.get_dispatch("agent-b", other_dispatch.dispatch_id) is not None
+    # 観点5: 複数のエージェントを指定した場合、それぞれの期限切れ単発予定が削除されること
+    assert service.get_dispatch("agent-c", stale_dispatch_c.dispatch_id) is None
 
 
 @pytest.mark.integration

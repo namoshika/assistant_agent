@@ -97,7 +97,7 @@ class DispatcherService:
         self._entity = dispatch_entity
         self._engine = sa_engine
 
-    def setup(self, agent_id: str) -> None:
+    def setup(self, agent_ids: list[str]) -> None:
         """テーブルを作成し、起動するエージェントの期限切れ単発予定を削除する.
 
         プロセス起動時に呼ばれる想定。停止中に run_at を過ぎた単発予定が emit されず
@@ -108,7 +108,7 @@ class DispatcherService:
         with Session(self._engine) as session:
             session.execute(
                 delete(entity).where(
-                    entity.agent_id == agent_id,
+                    entity.agent_id.in_(agent_ids),
                     entity.run_at <= datetime.now(UTC),
                     entity.interval_seconds == self.ONE_SHOT,
                 )

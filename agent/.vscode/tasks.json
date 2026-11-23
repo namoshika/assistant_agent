@@ -9,7 +9,7 @@
             "command": "uv run fastapi dev --host agent",
             "options": {
                 "env": {
-                    "AA_AGENT_MODULE": "sample"
+                    "AA_MODE": "MULTI"
                 }
             },
             "problemMatcher": [
