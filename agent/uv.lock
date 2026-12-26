@@ -169,7 +169,6 @@ dependencies = [
     { name = "mlflow" },
     { name = "obsidianmd-parser" },
     { name = "pandas" },
-    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
@@ -205,7 +204,6 @@ requires-dist = [
     { name = "mlflow", specifier = ">=3.11.1" },
     { name = "obsidianmd-parser", specifier = ">=0.4.0" },
     { name = "pandas", specifier = ">=2.3.3" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.48" },
 ]
