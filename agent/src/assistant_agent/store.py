@@ -15,7 +15,8 @@ class PostgresStoreConnector(StoreConnector):
 
     def __init__(self, connection_string: str) -> None:
         """Construct PostgresStoreConnector."""
-        self._url = make_url(connection_string)
+        # psycopg は同期・非同期の両エンジンに対応するため、ドライバはここで一括指定する。
+        self._url = make_url(connection_string).set(drivername="postgresql+psycopg")
         self._engine: Engine | None = None
         self._pg_engine: PGEngine | None = None
 
@@ -23,11 +24,9 @@ class PostgresStoreConnector(StoreConnector):
         """利用開始前に同期 SQL 用とベクトル検索用のエンジンを作る."""
         if self._engine is not None:
             return
-        engine = create_engine(self._url.set(drivername="postgresql+psycopg"), pool_pre_ping=True)
+        engine = create_engine(self._url, pool_pre_ping=True)
         try:
-            pg_engine = PGEngine.from_connection_string(
-                self._url.set(drivername="postgresql+asyncpg"), pool_pre_ping=True
-            )
+            pg_engine = PGEngine.from_connection_string(self._url, pool_pre_ping=True)
         except BaseException:
             engine.dispose()
             raise
