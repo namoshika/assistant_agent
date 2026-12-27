@@ -69,7 +69,7 @@ class TestPostgresStoreConnector:
         # 結果検証
         make_pg_engine.assert_called_once()
         url = make_pg_engine.call_args.args[0]
-        assert url.drivername == "postgresql+asyncpg"
+        assert url.drivername == "postgresql+psycopg"
         assert url.database == "db"
         pg_engine = make_pg_engine.return_value
         assert create_store.call_args_list == [
