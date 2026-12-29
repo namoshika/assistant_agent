@@ -97,16 +97,16 @@ class TestLangGraphResponsesAgent:
 
 
 class TestChatAgentAdapter:
-    def test_predict_01(self):
+    async def test_predict_01(self):
         """入力を変換し、最終応答のテキストだけを1件返すこと.
 
-        観点1: ChatAgentMessage が BaseMessage に変換されて Agent.invoke() へ渡ること
-        観点2: Agent.invoke() の戻り値の末尾の本文テキストだけが、1件の assistant メッセージとして
+        観点1: ChatAgentMessage が BaseMessage に変換されて Agent.ainvoke() へ渡ること
+        観点2: Agent.ainvoke() の戻り値の末尾の本文テキストだけが、1件の assistant メッセージとして
             返ること（途中のツール呼び出しと reasoning ブロックは含まない）
         """
         # 試験準備
         agent = MagicMock(spec=Agent)
-        agent.invoke.return_value = [
+        agent.ainvoke.return_value = [
             AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "lookup-1"}]),
             ToolMessage(content="検索結果", tool_call_id="lookup-1"),
             AIMessage(
@@ -121,11 +121,11 @@ class TestChatAgentAdapter:
         adapter = ChatAgentAdapter(agent)
 
         # 試験実施
-        result = adapter.predict(messages)
+        result = await adapter.predict(messages)
 
         # 結果検証
         # 観点1
-        agent.invoke.assert_called_once_with([HumanMessage(content="こんにちは")])
+        agent.ainvoke.assert_awaited_once_with([HumanMessage(content="こんにちは")])
         # 観点2
         assert result.messages == [
             ChatAgentMessage(id="answer", role="assistant", content="最終応答")

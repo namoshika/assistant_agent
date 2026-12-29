@@ -481,32 +481,6 @@ class TestDiscordService:
         assert "Discord への接続に失敗しました。" in caplog.text
         assert "LoginFailure: ログイン失敗" in caplog.text
 
-    async def test_run_on_event_loop_01(self, mocker: MockerFixture):
-        """同期呼び出し元が Discord のイベントループで処理結果を受け取れること."""
-        # 試験準備
-        client = mocker.patch("discord.Client").return_value
-        client.is_closed.return_value = False
-        service = DiscordService(token="dummy-token")
-        loop = asyncio.get_running_loop()
-
-        async def operation(channel_id: int) -> int:
-            assert asyncio.get_running_loop() is loop
-            return channel_id
-
-        # 試験実施
-        service.start()
-        try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(service.run_on_event_loop, operation, 42), timeout=2
-            )
-            with pytest.raises(RuntimeError, match="別スレッド"):
-                service.run_on_event_loop(operation, 42)
-        finally:
-            await service.stop()
-
-        # 結果検証
-        assert result == 42
-
     def test_list_channels_01(self, mocker: MockerFixture):
         """list_channels() がテキストチャンネルのみを対象に一覧を返すことを確認.
 

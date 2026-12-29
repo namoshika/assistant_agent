@@ -17,7 +17,7 @@ async def test_amain_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture)
     """Agent が起動されることを確認.
 
     観点1: Dispatcher の指示で指定した文字列がエージェントの応答ログに含まれること
-    観点2: init_harness() が返す Agent の invoke() が実グラフの応答を返すこと
+    観点2: init_harness() が返す Agent の ainvoke() が実グラフの応答を返すこと
     """
     # 試験準備
     expected_response = f"DISPATCH_OK_{uuid.uuid4().hex[:8]}"
@@ -37,10 +37,7 @@ async def test_amain_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture)
     async with agent_bot.init_harness("SAMPLE") as agents:
         await asyncio.sleep(65)
         result = await asyncio.wait_for(
-            asyncio.to_thread(
-                agents[0].invoke,
-                [HumanMessage(content="こんにちは。自己紹介してください。")],
-            ),
+            agents[0].ainvoke([HumanMessage(content="こんにちは。自己紹介してください。")]),
             timeout=60,
         )
 
@@ -52,5 +49,5 @@ async def test_amain_01(mocker: MockerFixture, caplog: pytest.LogCaptureFixture)
         for message in caplog.messages
         if message.startswith("Called agent (trace_id: ")
     )
-    # 観点2: init_harness() が返す Agent の invoke() が実グラフの応答を返すこと
+    # 観点2: init_harness() が返す Agent の ainvoke() が実グラフの応答を返すこと
     assert result[-1].text

@@ -13,7 +13,7 @@ from assistant_agent.tools.dispatcher import DispatcherContext
 
 
 @pytest.mark.integration
-def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
+async def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_invoke_at を呼び出せるか確認.
 
     観点1: LLM が content・at を含む tool call を生成し invoke が呼ばれる
@@ -33,7 +33,7 @@ def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="2026年8月1日9時に「おはよう」と伝えて")]},
         context=cast(
             DispatcherContext, {"dispatcher_service": m_service, "agent_id": "test-agent"}
@@ -42,14 +42,14 @@ def test_dispatcher_invoke_at_01(llm: BaseChatModel) -> None:
 
     # 結果検証
     # 観点1
-    m_service.invoke.assert_called_once()
+    m_service.invoke.assert_awaited_once()
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "dispatch-1" in tool_msg.content
 
 
 @pytest.mark.integration
-def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
+async def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_invoke_delay を呼び出せるか確認.
 
     観点1: LLM が content を含む tool call を生成し invoke が呼ばれる
@@ -69,7 +69,7 @@ def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="10秒後に「こんにちは」と伝えて")]},
         context=cast(
             DispatcherContext, {"dispatcher_service": m_service, "agent_id": "test-agent"}
@@ -78,14 +78,14 @@ def test_dispatcher_invoke_delay_01(llm: BaseChatModel) -> None:
 
     # 結果検証
     # 観点1
-    m_service.invoke.assert_called_once()
+    m_service.invoke.assert_awaited_once()
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "dispatch-2" in tool_msg.content
 
 
 @pytest.mark.integration
-def test_dispatcher_cancel_01(llm: BaseChatModel) -> None:
+async def test_dispatcher_cancel_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_cancel を呼び出せるか確認.
 
     観点1: LLM が dispatch_id を含む tool call を生成し cancel_dispatch が agent_id とともに
@@ -100,7 +100,7 @@ def test_dispatcher_cancel_01(llm: BaseChatModel) -> None:
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="dispatch-3 の予定をキャンセルして")]},
         context=cast(
             DispatcherContext, {"dispatcher_service": m_service, "agent_id": "test-agent"}
@@ -116,7 +116,7 @@ def test_dispatcher_cancel_01(llm: BaseChatModel) -> None:
 
 
 @pytest.mark.integration
-def test_dispatcher_list_01(llm: BaseChatModel) -> None:
+async def test_dispatcher_list_01(llm: BaseChatModel) -> None:
     """実際の LLM から dispatcher_list を呼び出せるか確認.
 
     観点1: LLM が tool call を生成し list_dispatch が呼ばれる
@@ -136,7 +136,7 @@ def test_dispatcher_list_01(llm: BaseChatModel) -> None:
     agent = create_agent(model=llm, tools=[tools.dispatcher_list], context_schema=DispatcherContext)
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="登録済みの予定を一覧で見せて")]},
         context=cast(
             DispatcherContext, {"dispatcher_service": m_service, "agent_id": "test-agent"}
@@ -145,7 +145,7 @@ def test_dispatcher_list_01(llm: BaseChatModel) -> None:
 
     # 結果検証
     # 観点1
-    m_service.list_dispatch.assert_called_once()
+    m_service.list_dispatch.assert_awaited_once()
     # 観点2
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "dispatch-4" in tool_msg.content

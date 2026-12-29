@@ -8,7 +8,7 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter, TextSplitter
 from pydantic import SecretStr
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from assistant_agent.entities import base
 from assistant_agent.entities import postgres as entities
@@ -40,7 +40,7 @@ class ObsidianRetriever(RetrieverBase):
             chunk_excluded_metadata_keys={"forward_links"},
         )
 
-    def get_backlinks(self, document_id: str) -> Sequence[Document]:
+    async def get_backlinks(self, document_id: str) -> Sequence[Document]:
         """document_id のノートにリンクしているノートを返す（バックリンク）.
 
         doc_metadata["forward_links"] は document_id のリストを格納している前提。
@@ -48,9 +48,13 @@ class ObsidianRetriever(RetrieverBase):
         """
         if not document_id:
             raise ValueError("document_id must not be empty")
-        with Session(self._sa_engine) as session:
-            rows = session.scalars(
-                select(self._vault_entity).where(self._vault_entity.backlink_filter(document_id))
+        async with AsyncSession(self._sa_engine) as session:
+            rows = (
+                await session.scalars(
+                    select(self._vault_entity).where(
+                        self._vault_entity.backlink_filter(document_id)
+                    )
+                )
             ).all()
         return [
             Document(

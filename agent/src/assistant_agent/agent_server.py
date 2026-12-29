@@ -31,8 +31,8 @@ def _register(agent: workflow.Agent) -> None:
     agent_wrapped = mlflow.ChatAgentAdapter(agent)
 
     @endpoint.regist(model_id=f"assistant_{agent.agent_id}")
-    def predict(req: ChatAgentRequest) -> ChatAgentResponse:
-        return agent_wrapped.predict(req.messages)
+    async def predict(req: ChatAgentRequest) -> ChatAgentResponse:
+        return await agent_wrapped.predict(req.messages)
 
 
 app = FastAPI(title="Agent Assistant", lifespan=_lifespan)

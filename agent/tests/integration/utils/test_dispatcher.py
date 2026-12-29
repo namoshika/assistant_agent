@@ -11,7 +11,7 @@ from assistant_agent.utils.dispatcher import DispatcherMaintenance
 
 class TestDispatcherMaintenance:
     @pytest.mark.integration
-    def test_load_01(
+    async def test_load_01(
         self,
         pg_conn: PostgresStoreConnector,
         pg_entity_dispatch: type[base.DispatchFields],
@@ -31,17 +31,19 @@ class TestDispatcherMaintenance:
         )
         now = datetime.now(UTC)
 
-        once = service.invoke(
+        once = await service.invoke(
             "agent-a", "once prompt", now + timedelta(hours=1), DispatcherService.ONE_SHOT
         )
-        recurring = service.invoke("agent-a", "recurring prompt", now + timedelta(seconds=1), 3600)
-        other_agent = service.invoke(
+        recurring = await service.invoke(
+            "agent-a", "recurring prompt", now + timedelta(seconds=1), 3600
+        )
+        other_agent = await service.invoke(
             "agent-b", "other", now + timedelta(hours=1), DispatcherService.ONE_SHOT
         )
 
         # 試験実施
-        dumped_paths = maintenance.dump("agent-a")
-        loaded = maintenance.load("agent-a")
+        dumped_paths = await maintenance.dump("agent-a")
+        loaded = await maintenance.load("agent-a")
 
         # 結果検証
         # 観点1、3
@@ -52,9 +54,9 @@ class TestDispatcherMaintenance:
         loaded_by_id = {d.dispatch_id: d for d in loaded}
         assert loaded_by_id[once.dispatch_id] == once
         assert loaded_by_id[recurring.dispatch_id] == recurring
-        remaining_a = service.list_dispatch("agent-a")
+        remaining_a = await service.list_dispatch("agent-a")
         assert {d.dispatch_id for d in remaining_a} == {once.dispatch_id, recurring.dispatch_id}
-        remaining_b = service.list_dispatch("agent-b")
+        remaining_b = await service.list_dispatch("agent-b")
         assert [d.dispatch_id for d in remaining_b] == [other_agent.dispatch_id]
 
         # 試験準備
@@ -67,8 +69,8 @@ class TestDispatcherMaintenance:
         # 試験実施、結果検証
         # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         with pytest.raises(ValueError):
-            maintenance.load("agent-a")
-        remaining_after_invalid = service.list_dispatch("agent-a")
+            await maintenance.load("agent-a")
+        remaining_after_invalid = await service.list_dispatch("agent-a")
         assert {d.dispatch_id for d in remaining_after_invalid} == {
             once.dispatch_id,
             recurring.dispatch_id,
@@ -80,14 +82,14 @@ class TestDispatcherMaintenance:
             p.unlink()
 
         # 試験実施
-        empty_loaded = maintenance.load("agent-a")
+        empty_loaded = await maintenance.load("agent-a")
 
         # 結果検証
         # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         assert empty_loaded == []
-        assert service.list_dispatch("agent-a") == []
+        assert await service.list_dispatch("agent-a") == []
 
         # 試験実施、結果検証
         # 観点2: 不正ファイル・空・存在しないディレクトリで、DB の予約集合が正しく保たれること
         with pytest.raises(ValueError):
-            maintenance.load("agent-nonexistent")
+            await maintenance.load("agent-nonexistent")

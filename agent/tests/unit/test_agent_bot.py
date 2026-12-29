@@ -101,9 +101,9 @@ async def test_init_harness_02(mocker: MockerFixture, tmp_path: Path) -> None:
             mocker.call("rune", "rune", context),
         ]
         # 観点2: Dispatcher のテーブル作成が全 agent_id で1回、会話履歴と検索の準備が各1回
-        mocks.dispatcher.setup.assert_called_once_with(["holo", "rune"])
-        mocks.history.setup.assert_called_once_with()
-        mocks.retriever.initialize.assert_called_once_with()
+        mocks.dispatcher.setup.assert_awaited_once_with(["holo", "rune"])
+        mocks.history.setup.assert_awaited_once_with()
+        mocks.retriever.initialize.assert_awaited_once_with()
         # 観点3: DispatcherChannel が1つだけ作られ、各 Discord が開始され、戻り値が config の順
         mocks.dispatcher_cls.assert_called_once()
         assert mocks.dispatcher_cls.call_args.kwargs["agent_ids"] == ["holo", "rune"]
@@ -189,9 +189,9 @@ def _prepare(mocker: MockerFixture, tmp_path: Path, agent_ids: list[str]) -> Sim
         )
     get_agent = mocker.patch("assistant_agent.agents.get_agent", side_effect=statefuls)
 
-    dispatcher = mocker.Mock()
-    history = mocker.Mock()
-    retriever = mocker.Mock()
+    dispatcher = mocker.Mock(setup=mocker.AsyncMock())
+    history = mocker.Mock(setup=mocker.AsyncMock())
+    retriever = mocker.Mock(initialize=mocker.AsyncMock())
     build_context = mocker.patch.object(
         ContextRegistry,
         "build",

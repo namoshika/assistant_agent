@@ -41,7 +41,7 @@ def test_lifespan_01(mocker: MockerFixture):
     # 観点2: POST /api/chat/completions が model ごとに対応するエージェントを呼ぶこと
     for model, agent in (("assistant_rune", rune), ("assistant_holo", holo)):
         assert replies[model].json()["choices"][0]["message"]["content"] == agent.reply_text
-        agent.invoke.assert_called_once()
+        agent.ainvoke.assert_awaited_once()
 
 
 def test_mode_01(monkeypatch: pytest.MonkeyPatch):
@@ -71,9 +71,9 @@ def test_mode_01(monkeypatch: pytest.MonkeyPatch):
 
 
 def _fake_agent(agent_id: str) -> MagicMock:
-    """agent_id と、固定の応答を返す invoke() を持つ Agent のモックを作る."""
+    """agent_id と、固定の応答を返す ainvoke() を持つ Agent のモックを作る."""
     agent = MagicMock(spec=Agent)
     agent.agent_id = agent_id
     agent.reply_text = f"{agent_id} の応答"
-    agent.invoke.return_value = [AIMessage(content=agent.reply_text, id=f"{agent_id}-1")]
+    agent.ainvoke.return_value = [AIMessage(content=agent.reply_text, id=f"{agent_id}-1")]
     return agent

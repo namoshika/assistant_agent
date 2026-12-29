@@ -3,8 +3,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from langchain_core.messages import BaseMessage, messages_from_dict, messages_to_dict
-from sqlalchemy import Engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from assistant_agent.entities.postgres import HistoryEntity
 from assistant_agent.store import PostgresStoreConnector
@@ -15,30 +15,31 @@ from assistant_agent.utils.context import ContextRegistry
 class HistoryService(HistoryStore):
     """エージェントごとの会話履歴を DB に保存する."""
 
-    def __init__(self, history_entity: type, sa_engine: Engine) -> None:
+    def __init__(self, history_entity: type, sa_engine: AsyncEngine) -> None:
         """履歴の保存先となるテーブルとエンジンを保持する."""
         self._entity = history_entity
         self._engine = sa_engine
 
-    def setup(self) -> None:
+    async def setup(self) -> None:
         """会話履歴テーブルを作成する."""
-        self._entity.metadata.create_all(self._engine)
+        async with self._engine.begin() as conn:
+            await conn.run_sync(self._entity.metadata.create_all)
 
-    def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
+    async def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
         """最新の要約と、その対象範囲より後のメッセージを返す."""
         entity = self._entity
         agent_rows = select(entity).where(entity.agent_id == agent_id)
         message_rows = agent_rows.where(entity.kind == "message").order_by(entity.history_id)
 
-        with Session(self._engine) as session:
-            summary_row = session.scalar(
+        async with AsyncSession(self._engine) as session:
+            summary_row = await session.scalar(
                 agent_rows.where(entity.kind == "summary")
                 .order_by(entity.history_id.desc())
                 .limit(1)
             )
             if summary_row is not None:
                 message_rows = message_rows.where(entity.history_id > summary_row.covered_until)
-            rows = list(session.scalars(message_rows))
+            rows = list(await session.scalars(message_rows))
 
         summary = None
         if summary_row is not None:
@@ -50,23 +51,23 @@ class HistoryService(HistoryStore):
         ]
         return summary, records
 
-    def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
+    async def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
         """今回の入力と生成メッセージをまとめて追記し、保存した行を返す."""
         records = [HistoryRecord(str(uuid.uuid7()), message) for message in messages]
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             session.add_all(
                 self._entity(
                     history_id=record.history_id, agent_id=agent_id, kind="message", message=data
                 )
                 for record, data in zip(records, messages_to_dict(messages), strict=True)
             )
-            session.commit()
+            await session.commit()
 
         return records
 
-    def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
+    async def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
         """対象範囲を記録した要約を追記する."""
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             session.add(
                 self._entity(
                     history_id=str(uuid.uuid7()),
@@ -77,7 +78,7 @@ class HistoryService(HistoryStore):
                 )
             )
 
-            session.commit()
+            await session.commit()
 
 
 @ContextRegistry.register("history_service")

@@ -3,8 +3,8 @@ from typing import Self
 
 from langchain_core.embeddings import Embeddings
 from langchain_postgres import PGEngine, PGVectorStore
-from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from assistant_agent.utils.absclass import StoreConnector
@@ -15,23 +15,16 @@ class PostgresStoreConnector(StoreConnector):
 
     def __init__(self, connection_string: str) -> None:
         """Construct PostgresStoreConnector."""
-        # psycopg は同期・非同期の両エンジンに対応するため、ドライバはここで一括指定する。
         self._url = make_url(connection_string).set(drivername="postgresql+psycopg")
-        self._engine: Engine | None = None
+        self._engine: AsyncEngine | None = None
         self._pg_engine: PGEngine | None = None
 
     def connect(self) -> None:
-        """利用開始前に同期 SQL 用とベクトル検索用のエンジンを作る."""
+        """利用開始前に、SQL とベクトル検索で共有するエンジンを作る."""
         if self._engine is not None:
             return
-        engine = create_engine(self._url, pool_pre_ping=True)
-        try:
-            pg_engine = PGEngine.from_connection_string(self._url, pool_pre_ping=True)
-        except BaseException:
-            engine.dispose()
-            raise
-        self._engine = engine
-        self._pg_engine = pg_engine
+        self._engine = create_async_engine(self._url, pool_pre_ping=True)
+        self._pg_engine = PGEngine.from_engine(self._engine)
 
     async def __aenter__(self) -> Self:
         """自身を返す."""
@@ -43,29 +36,25 @@ class PostgresStoreConnector(StoreConnector):
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """生成済みのベクトル検索用プールと SQLAlchemy エンジンを解放する."""
-        engine, pg_engine = self._engine, self._pg_engine
+        """生成済みのエンジンを解放する."""
+        engine = self._engine
         self._engine = self._pg_engine = None
-        try:
-            if pg_engine is not None:
-                await pg_engine.close()
-        finally:
-            if engine is not None:
-                engine.dispose()
+        if engine is not None:
+            await engine.dispose()
 
-    def get_engine(self) -> Engine:
-        """検索・取り込み用の同期 SQLAlchemy エンジンを返す."""
+    def get_engine(self) -> AsyncEngine:
+        """SQL 用の非同期 SQLAlchemy エンジンを返す."""
         if self._engine is None:
             raise RuntimeError("先に connect() を呼び出してください。")
         return self._engine
 
-    def get_vector_store(self, entity: type, embedding: Embeddings) -> PGVectorStore:
-        """既存のチャンクテーブルを使う同期検索用ベクトルストアを返す."""
+    async def get_vector_store(self, entity: type, embedding: Embeddings) -> PGVectorStore:
+        """既存のチャンクテーブルを使うベクトルストアを返す."""
         if self._pg_engine is None:
             raise RuntimeError("先に connect() を呼び出してください。")
         assert issubclass(entity, DeclarativeBase)
         assert entity.metadata.schema is not None
-        return PGVectorStore.create_sync(
+        return await PGVectorStore.create(
             self._pg_engine,
             embedding,
             entity.__tablename__,

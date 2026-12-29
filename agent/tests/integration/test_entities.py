@@ -1,9 +1,9 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import pytest
 from langchain_core.documents import Document
 from sqlalchemy import insert, select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
@@ -12,10 +12,10 @@ from assistant_agent.store import PostgresStoreConnector
 
 class TestObsidianFields:
     @pytest.mark.integration
-    def test_backlink_filter_01(
+    async def test_backlink_filter_01(
         self,
         pg_conn: PostgresStoreConnector,
-        create_test_table: Callable[[str, type, str], type],
+        create_test_table: Callable[[str, type, str], Awaitable[type]],
     ):
         """postgres.DocumentFields.backlink_filter が forward_links でフィルタできること.
 
@@ -23,9 +23,9 @@ class TestObsidianFields:
         """
         # 試験準備
         engine = pg_conn.get_engine()
-        entity_cls = create_test_table("assets", postgres.ObsidianFields, "backlink_filter")
-        with Session(engine) as session:
-            session.execute(
+        entity_cls = await create_test_table("assets", postgres.ObsidianFields, "backlink_filter")
+        async with AsyncSession(engine) as session:
+            await session.execute(
                 insert(entity_cls),
                 [
                     {
@@ -44,12 +44,12 @@ class TestObsidianFields:
                     },
                 ],
             )
-            session.commit()
+            await session.commit()
 
         # 試験実施
-        with Session(engine) as session:
-            rows = session.scalars(
-                select(entity_cls).where(entity_cls.backlink_filter("id-B"))
+        async with AsyncSession(engine) as session:
+            rows = (
+                await session.scalars(select(entity_cls).where(entity_cls.backlink_filter("id-B")))
             ).all()
 
         # 結果検証
@@ -60,7 +60,7 @@ class TestObsidianFields:
 
 class TestVaultUtils:
     @pytest.mark.integration
-    def test_sync_docs_01(
+    async def test_sync_docs_01(
         self,
         pg_conn: PostgresStoreConnector,
         pg_entity_obs: type[postgres.DocumentFields],
@@ -83,12 +83,12 @@ class TestVaultUtils:
         )
 
         # 試験実施
-        VaultUtils.sync_docs([note_a, note_b, note_c], sa_engine, raw_entity)
+        await VaultUtils.sync_docs([note_a, note_b, note_c], sa_engine, raw_entity)
 
         # 結果検証
         # 観点1
-        with Session(sa_engine) as session:
-            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
+        async with AsyncSession(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in await session.scalars(select(raw_entity))}
         assert len(raw_rows) == 3
         for note in (note_a, note_b, note_c):
             assert note.id is not None
@@ -98,12 +98,12 @@ class TestVaultUtils:
         initial_hashes = {doc_id: row.document_content_hash for doc_id, row in raw_rows.items()}
 
         # 試験実施
-        VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
+        await VaultUtils.sync_docs([doc_a_modified, note_b], sa_engine, raw_entity)
 
         # 結果検証
         # 観点2: A が更新され、C が削除され、B の内容が不変
-        with Session(sa_engine) as session:
-            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
+        async with AsyncSession(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in await session.scalars(select(raw_entity))}
         assert note_a.id is not None
         assert raw_rows[note_a.id].content == "changed content"
         assert note_c.id not in raw_rows
@@ -117,10 +117,10 @@ class TestVaultUtils:
             page_content=note_b.page_content,
             metadata=dict(reversed(note_b.metadata.items())),
         )
-        VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
+        await VaultUtils.sync_docs([doc_a_modified, note_b_reordered], sa_engine, raw_entity)
 
         # 結果検証
         # 観点3: B のメタデータのキー順だけを変えても B のハッシュが変わらない
-        with Session(sa_engine) as session:
-            raw_rows = {row.document_id: row for row in session.scalars(select(raw_entity))}
+        async with AsyncSession(sa_engine) as session:
+            raw_rows = {row.document_id: row for row in await session.scalars(select(raw_entity))}
         assert raw_rows[note_b.id].document_content_hash == initial_hashes[note_b.id]

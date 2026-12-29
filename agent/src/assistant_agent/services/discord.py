@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -69,7 +69,6 @@ class DiscordService:
         intents.message_content = True
         self._client = discord.Client(intents=intents)
         self._task: asyncio.Task[None] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
         self._message_handler: Callable[[DiscordIncomingMessage], None] | None = None
         self._client.event(self.on_message)
 
@@ -110,8 +109,7 @@ class DiscordService:
             except Exception:
                 logging.getLogger(__name__).exception("Discord への接続に失敗しました。")
 
-        self._loop = asyncio.get_running_loop()
-        self._task = self._loop.create_task(_connect(self._token))
+        self._task = asyncio.create_task(_connect(self._token))
 
     async def stop(self) -> None:
         """接続を停止し、Discord クライアントの終了処理を待つ."""
@@ -121,32 +119,6 @@ class DiscordService:
         if not task.cancelling() and not self._client.is_closed():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        self._loop = None
-
-    def run_on_event_loop[T, **P](
-        self,
-        operation: Callable[P, Coroutine[Any, Any, T]],
-        /,
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> T:
-        """同期ツールから Discord の処理を依頼し、結果が返るまで待つ."""
-        loop = self._loop
-        if loop is None or not loop.is_running():
-            raise RuntimeError("Discord のイベントループが起動していません。")
-        try:
-            caller_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            caller_loop = None
-        if caller_loop is loop:
-            raise RuntimeError("Discord ツールはイベントループとは別スレッドで実行してください。")
-        coroutine = operation(*args, **kwargs)
-        try:
-            result = asyncio.run_coroutine_threadsafe(coroutine, loop)
-        except RuntimeError:
-            coroutine.close()
-            raise
-        return result.result()
 
     @mlflow.trace(span_type="RETRIEVER")
     async def get_messages(self, channel_id: int, limit: int = 20) -> list[DiscordIncomingMessage]:

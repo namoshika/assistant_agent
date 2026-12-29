@@ -1,7 +1,7 @@
 import json
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -135,14 +135,16 @@ class ChatCompletion:
 
     def __init__(self) -> None:
         """Construct ChatCompletion."""
-        self._registered_funcs: dict[str, Callable[[ChatAgentRequest], ChatAgentResponse]] = {}
+        self._registered_funcs: dict[
+            str, Callable[[ChatAgentRequest], Awaitable[ChatAgentResponse]]
+        ] = {}
         self._stream_funcs: dict[str, Callable[[ChatAgentRequest], Iterator[ChatAgentChunk]]] = {}
 
     def regist(self, model_id: str) -> Callable:
         """メソッドを Chat Completion API 呼び出し対象へ登録."""
 
         def _decorator(
-            func: Callable[[ChatAgentRequest], ChatAgentResponse],
+            func: Callable[[ChatAgentRequest], Awaitable[ChatAgentResponse]],
         ) -> Callable:
             self._registered_funcs[model_id] = func
             return func
@@ -160,7 +162,7 @@ class ChatCompletion:
 
         return _decorator
 
-    def _invoke_handler(
+    async def _invoke_handler(
         self, request: ChatCompletionRequest
     ) -> ChatCompletionResponse | StreamingResponse:
         messages = to_chat_agent_messages(request.messages)
@@ -172,7 +174,7 @@ class ChatCompletion:
             if stream_handler is None:
                 # ストリームハンドラ未登録時は同期フォールバック
                 return from_chat_agent_response(
-                    self._registered_funcs[request.model](agent_request), request.model
+                    await self._registered_funcs[request.model](agent_request), request.model
                 )
 
             chunk_id = f"chatcmpl-{uuid.uuid4().hex}"
@@ -189,7 +191,7 @@ class ChatCompletion:
         if request.model not in self._registered_funcs:
             raise HTTPException(status_code=503, detail=f"model not registered: {request.model}")
         return from_chat_agent_response(
-            self._registered_funcs[request.model](agent_request), request.model
+            await self._registered_funcs[request.model](agent_request), request.model
         )
 
     def _list_models(self) -> ModelList:

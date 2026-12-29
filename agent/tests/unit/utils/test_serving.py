@@ -230,7 +230,7 @@ class TestChatCompletion:
         endpoint = ChatCompletion.bind(app)
 
         @endpoint.regist(model_id="test-model")
-        def _predict(req: ChatAgentRequest) -> ChatAgentResponse:
+        async def _predict(req: ChatAgentRequest) -> ChatAgentResponse:
             return ChatAgentResponse(
                 messages=[ChatAgentMessage(id=str(uuid.uuid4()), role="assistant", content="応答")]
             )

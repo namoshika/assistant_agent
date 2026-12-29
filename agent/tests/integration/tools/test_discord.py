@@ -1,5 +1,5 @@
 from typing import cast
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain.agents import create_agent
@@ -12,7 +12,7 @@ from assistant_agent.tools.discord import DiscordContext
 
 
 @pytest.mark.integration
-def test_discord_get_messages_01(llm: BaseChatModel) -> None:
+async def test_discord_get_messages_01(llm: BaseChatModel) -> None:
     """実際の LLM から discord_get_messages を呼び出せるか確認.
 
     観点1: LLM が channel_id を含む tool call を生成し get_messages が呼ばれる
@@ -33,13 +33,13 @@ def test_discord_get_messages_01(llm: BaseChatModel) -> None:
         )
     ]
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=messages)
+    m_service.get_messages = AsyncMock(return_value=messages)
     agent = create_agent(
         model=llm, tools=[tools.discord_get_messages], context_schema=DiscordContext
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {
             "messages": [
                 HumanMessage(content="チャンネル ID 123456789 の直近のメッセージを取得して")
@@ -54,26 +54,25 @@ def test_discord_get_messages_01(llm: BaseChatModel) -> None:
     # 観点1
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "直近の投稿" in tool_msg.content
-    assert m_service.run_on_event_loop.call_args.args[1] == 123456789
+    assert m_service.get_messages.call_args.args[0] == 123456789
     # 観点2
     assert tool_msg.artifact is messages
 
 
 @pytest.mark.integration
-def test_discord_send_message_01(llm: BaseChatModel) -> None:
+async def test_discord_send_message_01(llm: BaseChatModel) -> None:
     """実際の LLM から discord_send_message を呼び出せるか確認.
 
     観点1: LLM が channel_id・content を含む tool call を生成し send_message が呼ばれる
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=None)
     agent = create_agent(
         model=llm, tools=[tools.discord_send_message], context_schema=DiscordContext
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="チャンネル ID 123456789 へ「おはよう」と投稿して")]},
         context=cast(
             DiscordContext, {"discord_services": {"agent": m_service}, "agent_id": "agent"}
@@ -84,24 +83,23 @@ def test_discord_send_message_01(llm: BaseChatModel) -> None:
     # 観点1
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
-    assert m_service.run_on_event_loop.call_args.args[1] == 123456789
+    assert m_service.send_message.call_args.args[0] == 123456789
 
 
 @pytest.mark.integration
-def test_discord_mention_user_01(llm: BaseChatModel) -> None:
+async def test_discord_mention_user_01(llm: BaseChatModel) -> None:
     """実際の LLM から discord_mention_user を呼び出せるか確認.
 
     観点1: LLM が channel_id・user_id・content を含む tool call を生成し mention_user が呼ばれる
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=None)
     agent = create_agent(
         model=llm, tools=[tools.discord_mention_user], context_schema=DiscordContext
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {
             "messages": [
                 HumanMessage(
@@ -119,12 +117,12 @@ def test_discord_mention_user_01(llm: BaseChatModel) -> None:
     # 観点1
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
-    assert m_service.run_on_event_loop.call_args.args[1] == 123456789
-    assert m_service.run_on_event_loop.call_args.args[2] == 987654321
+    assert m_service.mention_user.call_args.args[0] == 123456789
+    assert m_service.mention_user.call_args.args[1] == 987654321
 
 
 @pytest.mark.integration
-def test_discord_reply_message_01(llm: BaseChatModel) -> None:
+async def test_discord_reply_message_01(llm: BaseChatModel) -> None:
     """実際の LLM から discord_reply_message を呼び出せるか確認.
 
     観点1: LLM が channel_id・message_id・content を含む tool call を生成し
@@ -132,13 +130,12 @@ def test_discord_reply_message_01(llm: BaseChatModel) -> None:
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=None)
     agent = create_agent(
         model=llm, tools=[tools.discord_reply_message], context_schema=DiscordContext
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {
             "messages": [
                 HumanMessage(
@@ -156,5 +153,5 @@ def test_discord_reply_message_01(llm: BaseChatModel) -> None:
     # 観点1
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
-    assert m_service.run_on_event_loop.call_args.args[1] == 123456789
-    assert m_service.run_on_event_loop.call_args.args[2] == 555555555
+    assert m_service.reply_message.call_args.args[0] == 123456789
+    assert m_service.reply_message.call_args.args[1] == 555555555

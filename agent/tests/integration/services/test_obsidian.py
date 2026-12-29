@@ -8,7 +8,7 @@ from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.mark.integration
-def test_search_chunks_01(
+async def test_search_chunks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type[ObsidianFields],
@@ -23,11 +23,11 @@ def test_search_chunks_01(
     doc = next((d for d in docs_obs if d.metadata.get("forward_links")), None)
     if doc is None:
         pytest.fail("forward_links を持つ Document が docs_obs にない（テストデータ不備）")
-    VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), pg_entity_obs)
-    pg_retriever_obs.sync_chunks()
+    await VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), pg_entity_obs)
+    await pg_retriever_obs.sync_chunks()
 
     # 試験実施
-    results = pg_retriever_obs.search_chunks(doc.page_content[:30], top_k=10, filters=None)
+    results = await pg_retriever_obs.search_chunks(doc.page_content[:30], top_k=10, filters=None)
     target_chunks = [r for r in results if r.metadata.get("document_id") == doc.id]
 
     # 結果検証
@@ -38,7 +38,7 @@ def test_search_chunks_01(
 
 
 @pytest.mark.integration
-def test_get_backlinks_01(
+async def test_get_backlinks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type[ObsidianFields],
@@ -64,10 +64,10 @@ def test_get_backlinks_01(
     doc_b = next((d for d in docs_obs if d.id == link_tgt_id), None)
     if doc_b is None:
         pytest.fail("forward_links のリンク先が docs_obs にない（テストデータ不備）")
-    VaultUtils.sync_docs([doc_a, doc_b], pg_conn.get_engine(), pg_entity_obs)
+    await VaultUtils.sync_docs([doc_a, doc_b], pg_conn.get_engine(), pg_entity_obs)
 
     # 試験実施
-    results = pg_retriever_obs.get_backlinks(link_tgt_id)
+    results = await pg_retriever_obs.get_backlinks(link_tgt_id)
 
     # 結果検証
     # 観点1
@@ -78,11 +78,11 @@ def test_get_backlinks_01(
     result_metadata = {k: v for k, v in results[0].metadata.items() if k != "document_content_hash"}
     assert result_metadata == doc_a.metadata
     # 観点3: 存在しない document_id を指定すると空リストが返る
-    assert pg_retriever_obs.get_backlinks(path_to_document_id("nonexistent_target.md")) == []
+    assert await pg_retriever_obs.get_backlinks(path_to_document_id("nonexistent_target.md")) == []
 
 
 @pytest.mark.integration
-def test_get_backlinks_02(pg_retriever_obs: ObsidianRetriever):
+async def test_get_backlinks_02(pg_retriever_obs: ObsidianRetriever):
     """document_id が空文字列の場合にエラーとなるか確認.
 
     観点1: document_id が空文字列のとき ValueError を raise する
@@ -90,11 +90,11 @@ def test_get_backlinks_02(pg_retriever_obs: ObsidianRetriever):
     # 試験実施、結果検証
     # 観点1
     with pytest.raises(ValueError, match="document_id must not be empty"):
-        pg_retriever_obs.get_backlinks("")
+        await pg_retriever_obs.get_backlinks("")
 
 
 @pytest.mark.integration
-def test_sync_chunks_01(
+async def test_sync_chunks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_obs: ObsidianRetriever,
     pg_entity_obs: type[ObsidianFields],
@@ -110,11 +110,11 @@ def test_sync_chunks_01(
     doc = next((d for d in docs_obs if d.metadata.get("forward_links")), None)
     if doc is None:
         pytest.fail("forward_links を持つ Document が docs_obs にない（テストデータ不備）")
-    VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), raw_entity)
+    await VaultUtils.sync_docs(docs_obs, pg_conn.get_engine(), raw_entity)
 
     # 試験実施
     assert doc.id is not None
-    results = pg_retriever_obs.get_documents_by_ids([doc.id])
+    results = await pg_retriever_obs.get_documents_by_ids([doc.id])
 
     # 結果検証
     # 観点1

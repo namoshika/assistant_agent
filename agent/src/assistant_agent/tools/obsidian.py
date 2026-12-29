@@ -92,7 +92,7 @@ class SearchToolInput(BaseModel):
 
 
 @tool(args_schema=SearchToolInput, response_format="content_and_artifact")
-def obsidian_vault_search(
+async def obsidian_vault_search(
     search_query: str,
     filters: SearchFilters | None,
     full_fetch: bool,
@@ -107,7 +107,7 @@ def obsidian_vault_search(
     top_k = 9999 if full_fetch else 10
     filters_dict = filters.model_dump(by_alias=True, exclude_none=True) or None if filters else None
     try:
-        chunks = retriever.search_chunks(search_query, top_k=top_k, filters=filters_dict)
+        chunks = await retriever.search_chunks(search_query, top_k=top_k, filters=filters_dict)
         return format_doc_list(chunks), chunks
     except Exception as ex:
         logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ class GetToolInput(BaseModel):
 
 
 @tool(args_schema=GetToolInput, response_format="content_and_artifact")
-def obsidian_vault_get(
+async def obsidian_vault_get(
     document_ids: Sequence[str], runtime: ToolRuntime[ObsidianContext]
 ) -> tuple[str, Sequence[Document] | None]:
     """Return the text of Obsidian notes specified by document_id.
@@ -149,8 +149,8 @@ def obsidian_vault_get(
     """
     retriever = runtime.context["obsidian_retriever"]
     try:
-        docs = retriever.get_documents_by_ids(document_ids)
-        resolved_docs = [_format_links(doc, retriever) for doc in docs]
+        docs = await retriever.get_documents_by_ids(document_ids)
+        resolved_docs = [await _format_links(doc, retriever) for doc in docs]
         return format_doc_list(resolved_docs), docs
     except Exception as ex:
         logger = logging.getLogger(__name__)
@@ -158,11 +158,11 @@ def obsidian_vault_get(
         return str(ex), None
 
 
-def _format_links(doc: Document, retriever: ObsidianRetriever) -> Document:
+async def _format_links(doc: Document, retriever: ObsidianRetriever) -> Document:
     if "forward_links" not in doc.metadata:
         return doc
     resolved: dict[str, str] = {}
-    for linked in retriever.get_documents_by_ids(doc.metadata["forward_links"]):
+    for linked in await retriever.get_documents_by_ids(doc.metadata["forward_links"]):
         assert linked.id is not None
         resolved[linked.id] = os.path.basename(linked.metadata["file_path"])
     return doc.model_copy(update={"metadata": {**doc.metadata, "forward_links": resolved}})

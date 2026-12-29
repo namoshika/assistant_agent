@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain.agents import create_agent
@@ -29,7 +29,7 @@ def test_date_filter_01():
         DateFilter(gte="2025-01-01 00:00:00", lte="2025-12-31 00:00:00")  # pyright: ignore[reportCallIssue]
 
 
-def test_obsidian_vault_search_01():
+async def test_obsidian_vault_search_01():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認.
 
     観点1: full_fetch=False のとき search_chunks() が top_k=10, filters=None で呼ばれる
@@ -46,7 +46,7 @@ def test_obsidian_vault_search_01():
         )
     ]
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.search_chunks = MagicMock(return_value=chunks)
+    m_store.search_chunks = AsyncMock(return_value=chunks)
 
     ai_msg = AIMessage(
         content="",
@@ -65,14 +65,14 @@ def test_obsidian_vault_search_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="アイデアを検索して")]},
         context={"obsidian_retriever": m_store},
     )
 
     # 結果検証
     # 観点1: full_fetch=False のとき search_chunks() が top_k=10, filters=None で呼ばれる
-    m_store.search_chunks.assert_called_once_with("アイデア", top_k=10, filters=None)
+    m_store.search_chunks.assert_awaited_once_with("アイデア", top_k=10, filters=None)
 
     # 観点2: content に document_id と page_content が含まれ、artifact が返り値と一致する
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
@@ -81,14 +81,14 @@ def test_obsidian_vault_search_01():
     assert tool_msg.artifact is chunks
 
 
-def test_obsidian_vault_search_02():
+async def test_obsidian_vault_search_02():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認 (full_fetch=True).
 
     観点1: full_fetch=True のとき search_chunks() が top_k=9999 で呼ばれる
     """
     # 試験準備
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.search_chunks = MagicMock(return_value=[])
+    m_store.search_chunks = AsyncMock(return_value=[])
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -106,17 +106,17 @@ def test_obsidian_vault_search_02():
     )
 
     # 試験実施
-    agent.invoke(
+    await agent.ainvoke(
         {"messages": [HumanMessage(content="全件取得して")]},
         context={"obsidian_retriever": m_store},
     )
 
     # 結果検証
     # 観点1: full_fetch=True のとき search_chunks() が top_k=9999 で呼ばれる
-    m_store.search_chunks.assert_called_once_with("アイデア", top_k=9999, filters=None)
+    m_store.search_chunks.assert_awaited_once_with("アイデア", top_k=9999, filters=None)
 
 
-def test_obsidian_vault_search_03():
+async def test_obsidian_vault_search_03():
     """Obsidian vault をベクトル検索し、ToolMessage として結果を返せるか確認 (filters 有り).
 
     観点1: search_chunks が dict 変換後の filters 付きで呼ばれる
@@ -130,7 +130,7 @@ def test_obsidian_vault_search_03():
         )
     ]
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.search_chunks = MagicMock(return_value=chunks)
+    m_store.search_chunks = AsyncMock(return_value=chunks)
 
     ai_msg = AIMessage(
         content="",
@@ -153,19 +153,19 @@ def test_obsidian_vault_search_03():
     )
 
     # 試験実施
-    agent.invoke(
+    await agent.ainvoke(
         {"messages": [HumanMessage(content="アイデアを検索して")]},
         context={"obsidian_retriever": m_store},
     )
 
     # 結果検証
     # 観点1: search_chunks が dict 変換後の filters 付きで呼ばれる
-    m_store.search_chunks.assert_called_once_with(
+    m_store.search_chunks.assert_awaited_once_with(
         "アイデア", top_k=10, filters={"date": {"$gte": "2025-01-01 00:00:00"}}
     )
 
 
-def test_obsidian_vault_get_01():
+async def test_obsidian_vault_get_01():
     """Obsidian vault からノートを document_id で取得し、ToolMessage として結果を返せるか確認.
 
     観点1: get_documents_by_ids() に ids リストが渡される
@@ -186,7 +186,7 @@ def test_obsidian_vault_get_01():
         )
     ]
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.get_documents_by_ids = MagicMock(return_value=docs)
+    m_store.get_documents_by_ids = AsyncMock(return_value=docs)
 
     ai_msg = AIMessage(
         content="",
@@ -205,14 +205,14 @@ def test_obsidian_vault_get_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="note.md を取得して")]},
         context={"obsidian_retriever": m_store},
     )
 
     # 結果検証
     # 観点1: get_documents_by_ids() に ids リストが渡される
-    m_store.get_documents_by_ids.assert_called_once_with(["sample_document_id"])
+    m_store.get_documents_by_ids.assert_awaited_once_with(["sample_document_id"])
     # 観点2: content に path と page_content が含まれ、artifact が返り値と一致する
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "title: note.md" in tool_msg.content
@@ -222,14 +222,14 @@ def test_obsidian_vault_get_01():
     assert "internal-hash-should-not-leak" not in tool_msg.content
 
 
-def test_obsidian_vault_search_04():
+async def test_obsidian_vault_search_04():
     """検索に失敗した場合、エラー文字列だけが返ることを確認.
 
     観点1: ToolMessage.content が例外メッセージであること
     """
     # 試験準備
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.search_chunks = MagicMock(side_effect=RuntimeError("検索できません"))
+    m_store.search_chunks = AsyncMock(side_effect=RuntimeError("検索できません"))
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -247,7 +247,7 @@ def test_obsidian_vault_search_04():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="アイデアを検索して")]},
         context={"obsidian_retriever": m_store},
     )
@@ -258,14 +258,14 @@ def test_obsidian_vault_search_04():
     assert "検索できません" in tool_msg.content
 
 
-def test_obsidian_vault_get_02():
+async def test_obsidian_vault_get_02():
     """取得に失敗した場合、エラー文字列だけが返ることを確認.
 
     観点1: ToolMessage.content が例外メッセージであること
     """
     # 試験準備
     m_store = MagicMock(spec=ObsidianRetriever)
-    m_store.get_documents_by_ids = MagicMock(side_effect=RuntimeError("取得できません"))
+    m_store.get_documents_by_ids = AsyncMock(side_effect=RuntimeError("取得できません"))
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -283,7 +283,7 @@ def test_obsidian_vault_get_02():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="note.md を取得して")]},
         context={"obsidian_retriever": m_store},
     )

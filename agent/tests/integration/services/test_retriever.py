@@ -1,6 +1,6 @@
 import os
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import pytest
 from langchain_core.documents import Document
@@ -8,8 +8,8 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import SecretStr
 from pytest_mock import MockerFixture
-from sqlalchemy import Engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from assistant_agent.entities import postgres
 from assistant_agent.entities.base import VaultUtils
@@ -18,13 +18,13 @@ from assistant_agent.store import PostgresStoreConnector
 
 
 @pytest.fixture()
-def pg_entity_smpl(create_test_table: Callable[[str, type, str], type]) -> type:
+async def pg_entity_smpl(create_test_table: Callable[[str, type, str], Awaitable[type]]) -> type:
     """テスト専用のテーブルを持つサンプル用の Vault Entity を返す."""
-    return create_test_table("assets", postgres.DocumentFields, "raw")
+    return await create_test_table("assets", postgres.DocumentFields, "raw")
 
 
 @pytest.fixture()
-def pg_retriever_base(
+async def pg_retriever_base(
     pg_conn: PostgresStoreConnector, pg_entity_smpl: type, pg_entity_chk: type
 ) -> RetrieverBase:
     """実際の PostgreSQL に接続した RetrieverBase.
@@ -46,7 +46,7 @@ def pg_retriever_base(
         ),
         set(),
     )
-    retriever.initialize()
+    await retriever.initialize()
     return retriever
 
 
@@ -67,7 +67,7 @@ def docs_base() -> list[Document]:
 
 
 @pytest.mark.integration
-def test_search_chunks_01(
+async def test_search_chunks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
@@ -85,40 +85,42 @@ def test_search_chunks_01(
     """
     # 試験準備
     raw_entity = pg_entity_smpl
-    VaultUtils.sync_docs(docs_base, pg_conn.get_engine(), raw_entity)
-    pg_retriever_base.sync_chunks()
+    await VaultUtils.sync_docs(docs_base, pg_conn.get_engine(), raw_entity)
+    await pg_retriever_base.sync_chunks()
     doc = docs_base[0]
 
     # 試験実施、結果検証
     # 観点1
-    results = pg_retriever_base.search_chunks(doc.page_content[:20], top_k=10, filters=None)
+    results = await pg_retriever_base.search_chunks(doc.page_content[:20], top_k=10, filters=None)
     assert len(results) >= 1
     matched = next((r for r in results if r.metadata.get("document_id") == doc.id), None)
     assert matched is not None
     assert matched.metadata["file_path"] == doc.metadata["file_path"]
 
     # 観点2
-    results_date = pg_retriever_base.search_chunks(
+    results_date = await pg_retriever_base.search_chunks(
         "ベース検証用コンテンツ", top_k=10, filters={"date": {"$gte": "2026-02-01T00:00:00"}}
     )
     assert len(results_date) >= 1
     assert all(d.metadata["date"] >= "2026-02-01T00:00:00" for d in results_date)
 
     # 観点3
-    results_path = pg_retriever_base.search_chunks(
+    results_path = await pg_retriever_base.search_chunks(
         "ベース検証用コンテンツ", top_k=10, filters={"file_path": {"$like": "%base/00%"}}
     )
     assert len(results_path) >= 1
     assert all("base/00" in d.metadata["file_path"] for d in results_path)
 
     # 観点4: 同一 document_id のチャンクが重複除去されず、戻り値がそのまま返る
-    results_dup = pg_retriever_base.search_chunks("ベース検証用コンテンツ", top_k=10, filters=None)
+    results_dup = await pg_retriever_base.search_chunks(
+        "ベース検証用コンテンツ", top_k=10, filters=None
+    )
     document_ids = [d.metadata["document_id"] for d in results_dup]
     assert len(document_ids) == len(results_dup)
 
 
 @pytest.mark.integration
-def test_get_documents_by_ids_01(
+async def test_get_documents_by_ids_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
@@ -137,11 +139,11 @@ def test_get_documents_by_ids_01(
     # 試験準備
     raw_entity = pg_entity_smpl
     doc_a, doc_b = docs_base[:2]
-    VaultUtils.sync_docs([doc_a, doc_b], pg_conn.get_engine(), raw_entity)
+    await VaultUtils.sync_docs([doc_a, doc_b], pg_conn.get_engine(), raw_entity)
 
     # 試験実施
     assert doc_a.id is not None
-    results = pg_retriever_base.get_documents_by_ids([doc_a.id])
+    results = await pg_retriever_base.get_documents_by_ids([doc_a.id])
 
     # 結果検証
     # 観点1
@@ -153,19 +155,19 @@ def test_get_documents_by_ids_01(
 
     # 観点2
     assert doc_b.id is not None
-    results_order = pg_retriever_base.get_documents_by_ids([doc_b.id, doc_a.id])
+    results_order = await pg_retriever_base.get_documents_by_ids([doc_b.id, doc_a.id])
     assert [r.id for r in results_order] == [doc_b.id, doc_a.id]
 
     # 観点3
-    results_mixed = pg_retriever_base.get_documents_by_ids([doc_a.id, "nonexistent-uuid"])
+    results_mixed = await pg_retriever_base.get_documents_by_ids([doc_a.id, "nonexistent-uuid"])
     assert [r.id for r in results_mixed] == [doc_a.id]
 
     # 観点4: 空リストを渡すと空リストが返る
-    assert pg_retriever_base.get_documents_by_ids([]) == []
+    assert await pg_retriever_base.get_documents_by_ids([]) == []
 
 
 @pytest.mark.integration
-def test_sync_chunks_01(
+async def test_sync_chunks_01(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
@@ -184,11 +186,11 @@ def test_sync_chunks_01(
     assert unchanged_doc.id and target_doc.id
 
     # 試験実施
-    _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
+    await _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
 
     # 結果検証
     # 観点1
-    before = _get_chunks(engine, pg_entity_chk)
+    before = await _get_chunks(engine, pg_entity_chk)
     assert before.keys() == {unchanged_doc.id, target_doc.id}
     assert all(len(chunks) >= 2 for chunks in before.values())
     assert all(m == unchanged_doc.metadata for m in before[unchanged_doc.id].values())
@@ -196,25 +198,25 @@ def test_sync_chunks_01(
 
     # 試験実施
     target_doc.metadata["date"] = "2026-04-01T00:00:00"
-    _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
+    await _sync_all([unchanged_doc, target_doc], engine, pg_entity_smpl, pg_retriever_base)
 
     # 結果検証
     # 観点2
-    after = _get_chunks(engine, pg_entity_chk)
+    after = await _get_chunks(engine, pg_entity_chk)
     assert after[unchanged_doc.id] == before[unchanged_doc.id]
     assert after[target_doc.id].keys().isdisjoint(before[target_doc.id])
     assert all(m == target_doc.metadata for m in after[target_doc.id].values())
 
     # 試験実施
-    _sync_all([unchanged_doc], engine, pg_entity_smpl, pg_retriever_base)
+    await _sync_all([unchanged_doc], engine, pg_entity_smpl, pg_retriever_base)
 
     # 結果検証
     # 観点3: 一方の doc を削除すると、その doc の chunk だけが消える
-    assert _get_chunks(engine, pg_entity_chk) == {unchanged_doc.id: before[unchanged_doc.id]}
+    assert await _get_chunks(engine, pg_entity_chk) == {unchanged_doc.id: before[unchanged_doc.id]}
 
 
 @pytest.mark.integration
-def test_sync_chunks_02(
+async def test_sync_chunks_02(
     pg_conn: PostgresStoreConnector,
     pg_retriever_base: RetrieverBase,
     pg_entity_smpl: type[postgres.DocumentFields],
@@ -229,37 +231,37 @@ def test_sync_chunks_02(
     # 試験準備
     engine = pg_conn.get_engine()
     docs = docs_base[:2]
-    _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
-    before = _get_chunks(engine, pg_entity_chk)
+    await _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
+    before = await _get_chunks(engine, pg_entity_chk)
     docs[1].page_content = "更新後の本文"
     mocker.patch.object(
-        GoogleGenerativeAIEmbeddings, "embed_documents", side_effect=RuntimeError("embed failed")
+        GoogleGenerativeAIEmbeddings, "aembed_documents", side_effect=RuntimeError("embed failed")
     )
 
     # 試験実施、結果検証
     # 観点1
     with pytest.raises(RuntimeError, match="embed failed"):
-        _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
-    assert _get_chunks(engine, pg_entity_chk) == before
+        await _sync_all(docs, engine, pg_entity_smpl, pg_retriever_base)
+    assert await _get_chunks(engine, pg_entity_chk) == before
 
 
-def _sync_all(
+async def _sync_all(
     docs: list[Document],
-    engine: Engine,
+    engine: AsyncEngine,
     doc_entity: type[postgres.DocumentFields],
     retriever: RetrieverBase,
 ) -> None:
     """ドキュメントの同期に続けて chunk の同期を行う."""
-    VaultUtils.sync_docs(docs, engine, doc_entity)
-    retriever.sync_chunks()
+    await VaultUtils.sync_docs(docs, engine, doc_entity)
+    await retriever.sync_chunks()
 
 
-def _get_chunks(
-    engine: Engine, chunk_entity: type[postgres.ChunkFields]
+async def _get_chunks(
+    engine: AsyncEngine, chunk_entity: type[postgres.ChunkFields]
 ) -> dict[str, dict[str, dict | None]]:
     """全 chunk を {document_id: {langchain_id: langchain_metadata}} の辞書で取得する."""
     chunks: defaultdict[str, dict[str, dict | None]] = defaultdict(dict)
-    with Session(engine) as session:
-        for row in session.scalars(select(chunk_entity)):
+    async with AsyncSession(engine) as session:
+        for row in await session.scalars(select(chunk_entity)):
             chunks[row.document_id][row.langchain_id] = row.langchain_metadata
     return dict(chunks)

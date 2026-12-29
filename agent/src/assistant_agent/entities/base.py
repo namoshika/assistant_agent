@@ -4,8 +4,9 @@ from abc import abstractmethod
 from datetime import datetime
 
 from langchain_core.documents import Document
-from sqlalchemy import JSON, DateTime, Engine, Integer, String, Text, delete, insert
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import JSON, DateTime, Integer, String, Text, delete, insert
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.elements import ColumnElement
 
 
@@ -64,9 +65,9 @@ class VaultUtils:
     """ドキュメントを DB に同期するクラス."""
 
     @staticmethod
-    def sync_docs(
+    async def sync_docs(
         documents: list[Document],
-        sa_engine: Engine,
+        sa_engine: AsyncEngine,
         raw_entity: type[DocumentFields],
     ) -> None:
         """テーブルを洗い替えし、本文・メタデータ・パスのハッシュを保存する."""
@@ -91,8 +92,8 @@ class VaultUtils:
                     "document_content_hash": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
                 }
             )
-        with Session(sa_engine) as session:
-            session.execute(delete(raw_entity))
+        async with AsyncSession(sa_engine) as session:
+            await session.execute(delete(raw_entity))
             if rows:
-                session.execute(insert(raw_entity), rows)
-            session.commit()
+                await session.execute(insert(raw_entity), rows)
+            await session.commit()

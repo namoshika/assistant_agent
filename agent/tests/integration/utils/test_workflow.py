@@ -26,7 +26,7 @@ class TestStatefulAgent:
         """DB に保存した履歴を圧縮し、作り直した StatefulAgent が要約から会話を継続すること.
 
         観点1: しきい値を超えると、要点を含む要約が load() の要約として返ること
-        観点2: 圧縮後のターンで、要約が Agent.invoke() へ渡る messages の先頭に含まれ、
+        観点2: 圧縮後のターンで、要約が Agent.ainvoke() へ渡る messages の先頭に含まれ、
             実 LLM が応答すること
         観点3: 同じ agent_id で作り直した StatefulAgent が、DB の履歴を引き継いで応答すること
         """
@@ -54,15 +54,15 @@ class TestStatefulAgent:
 
         # 結果検証
         # 観点1
-        summary, _ = history.load("sample")
+        summary, _ = await history.load("sample")
         assert summary is not None
         assert summary.additional_kwargs["lc_source"] == "summarization"
         assert "ひまわり" in summary.text
 
-        # 観点2: 要約が Agent.invoke() へ渡る messages の先頭に含まれ、実 LLM が応答すること
+        # 観点2: 要約が Agent.ainvoke() へ渡る messages の先頭に含まれ、実 LLM が応答すること
         # 観点3: 同じ agent_id で作り直した StatefulAgent が、DB の履歴を引き継いで応答すること
         next_agent = Agent(create_agent(llm), {}, "sample")
-        invoke = mocker.spy(next_agent, "invoke")
+        invoke = mocker.spy(next_agent, "ainvoke")
         reloaded = HistoryService(pg_entity_history, engine)
         restarted = StatefulAgent(next_agent, reloaded, HistoryCompressor(llm), "sample")
 

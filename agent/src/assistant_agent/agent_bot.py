@@ -79,9 +79,9 @@ async def init_harness(mode: Mode) -> AsyncGenerator[list[workflow.Agent]]:
         bot_ctx = cast(AgentBotContext, ctx)
 
         # 5. 共有サービスを、入力を受け付ける前に準備する。
-        bot_ctx["dispatcher_service"].setup(agent_ids)
-        bot_ctx["history_service"].setup()
-        bot_ctx["obsidian_retriever"].initialize()
+        await bot_ctx["dispatcher_service"].setup(agent_ids)
+        await bot_ctx["history_service"].setup()
+        await bot_ctx["obsidian_retriever"].initialize()
 
         # 6. フローを初期化する。配線の全体像は次のとおり（6-1 から 6-3 の順に組み立てる）。
         # 6-1. 出力: 全エージェントの応答を書き出す LogWriter を、1 つ用意する。

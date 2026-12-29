@@ -50,7 +50,7 @@ class Agent:
         """このエージェントの識別子を返す."""
         return self._agent_id
 
-    def invoke(
+    async def ainvoke(
         self, messages: Sequence[BaseMessage], context: InvocationContext | None = None
     ) -> list[BaseMessage]:
         """グラフを一度実行し、ツール呼び出しから最終応答までを返す.
@@ -76,7 +76,7 @@ class Agent:
             mlflow.update_current_trace(metadata={"mlflow.trace.session": self._agent_id})
             span.set_inputs({"messages": [{"role": "user", "content": inputs[-1].text}]})
 
-            result = self._agent.invoke(
+            result = await self._agent.ainvoke(
                 input={"messages": inputs}, context=runtime_context, version="v2"
             )
 
@@ -137,7 +137,7 @@ class StatefulAgent(ActiveEmitter, Receiver):
             self._task.cancel()
 
     async def wait_until_stopped(self) -> None:
-        """stop() 後に実行中の同期処理の終了を待つ."""
+        """stop() 後に実行中の処理の終了を待つ."""
         if self._task is not None:
             await asyncio.gather(self._task, return_exceptions=True)
 
@@ -155,8 +155,8 @@ class StatefulAgent(ActiveEmitter, Receiver):
             if agent_id is not None and agent_id != self._agent_id:
                 continue
 
-            # Discord が動作するイベントループを空けたまま、入力1件の完了を待つ。
-            worker = asyncio.create_task(asyncio.to_thread(self._consume_one, invocation))
+            # stop() で止められても実行中の処理を最後まで行うため、別タスクにして待つ。
+            worker = asyncio.create_task(self._consume_one(invocation))
             try:
                 response = await asyncio.shield(worker)
             except asyncio.CancelledError:
@@ -166,8 +166,8 @@ class StatefulAgent(ActiveEmitter, Receiver):
 
             self.emit(AgentInvocation(input={"messages": [response]}, context=context))
 
-    def _consume_one(self, invocation: AgentInvocation) -> BaseMessage:
-        """入力1件を処理し、最終応答を返す（ワーカースレッドで同期実行される）.
+    async def _consume_one(self, invocation: AgentInvocation) -> BaseMessage:
+        """入力1件を処理し、最終応答を返す.
 
         処理の流れ:
         1. DB から会話履歴（最新の要約と、それ以降のメッセージ）を読み出す
@@ -190,12 +190,12 @@ class StatefulAgent(ActiveEmitter, Receiver):
             inputs = invocation["input"]["messages"]
             self._logger.info(f"Consume a message (agent_id: {self._agent_id})")
 
-            summary, records = self._history.load(self._agent_id)
+            summary, records = await self._history.load(self._agent_id)
             history = _to_messages(summary, records)
-            generated = self._agent.invoke([*history, *inputs], invocation["context"])
+            generated = await self._agent.ainvoke([*history, *inputs], invocation["context"])
             # 圧縮の LLM 呼び出しが別のトレースを作る場合に備え、Agent 実行のトレースを先に控える。
             trace_id = mlflow.get_last_active_trace_id(thread_local=True)
-            appended = self._history.append(self._agent_id, [*inputs, *generated])
+            appended = await self._history.append(self._agent_id, [*inputs, *generated])
         except Exception:
             message = f"Exception during execution (agent_id: {self._agent_id})"
             self._logger.exception(message)
@@ -205,9 +205,9 @@ class StatefulAgent(ActiveEmitter, Receiver):
         records = [*records, *appended]
         try:
             if self._compressor.needs_compression(response, summary, records):
-                compressed = self._compressor.compress(summary, records)
+                compressed = await self._compressor.compress(summary, records)
                 if compressed is not None:
-                    self._history.add_summary(self._agent_id, *compressed)
+                    await self._history.add_summary(self._agent_id, *compressed)
                     self._logger.info(
                         f"Compressed history (agent_id: {self._agent_id}, "
                         f"covered_until: {compressed[1]}, trace_id: {trace_id})"
@@ -268,7 +268,7 @@ class HistoryCompressor:
         threshold_2 = self._count_tokens(_to_messages(summary, records)) > self._max_tokens
         return threshold_1 or threshold_2
 
-    def compress(
+    async def compress(
         self, summary: BaseMessage | None, records: list[HistoryRecord]
     ) -> tuple[BaseMessage, str] | None:
         """会話履歴の古い部分を置き換える要約を作る.
@@ -290,7 +290,7 @@ class HistoryCompressor:
         if not to_summarize:
             return None
 
-        new_summary = self._summarize(summary, [record.message for record in to_summarize])
+        new_summary = await self._summarize(summary, [record.message for record in to_summarize])
         return new_summary, to_summarize[-1].history_id
 
     def _split_for_summary(
@@ -339,7 +339,9 @@ class HistoryCompressor:
                 return index
         return None
 
-    def _summarize(self, summary: BaseMessage | None, messages: list[BaseMessage]) -> BaseMessage:
+    async def _summarize(
+        self, summary: BaseMessage | None, messages: list[BaseMessage]
+    ) -> BaseMessage:
         """前回の要約と要約対象のメッセージから、新しい要約メッセージを作って返す.
 
         1回の LLM 呼び出しに渡す量が input_max_tokens を超えないよう、古い側から
@@ -364,12 +366,12 @@ class HistoryCompressor:
             if chunk_size == 0:
                 raise ValueError("直前の要約と履歴1件が要約の入力上限に収まりません")
 
-            summary = self._summarize_chunk(summary, rest[:chunk_size])
+            summary = await self._summarize_chunk(summary, rest[:chunk_size])
             rest = rest[chunk_size:]
             if not rest:
                 return summary
 
-    def _summarize_chunk(
+    async def _summarize_chunk(
         self, summary: BaseMessage | None, chunk: list[BaseMessage]
     ) -> BaseMessage:
         """直前の要約と塊を1回の LLM 呼び出しで要約し、要約メッセージを返す.
@@ -387,7 +389,7 @@ class HistoryCompressor:
         """
         previous = [summary] if summary is not None else []
         formatted = get_buffer_string([*previous, *chunk], format="xml")
-        response = self._llm.invoke(DEFAULT_SUMMARY_PROMPT.format(messages=formatted))
+        response = await self._llm.ainvoke(DEFAULT_SUMMARY_PROMPT.format(messages=formatted))
         return HumanMessage(
             content=SUMMARY_HANDOFF_TMPL.format(summary=response.text.strip()),
             additional_kwargs={"lc_source": "summarization"},

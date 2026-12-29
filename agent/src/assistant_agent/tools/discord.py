@@ -25,7 +25,7 @@ class GetMessagesInput(BaseModel):
 
 
 @tool(args_schema=GetMessagesInput, response_format="content_and_artifact")
-def discord_get_messages(
+async def discord_get_messages(
     channel_id: str,
     limit: int,
     runtime: ToolRuntime[DiscordContext],
@@ -42,7 +42,7 @@ def discord_get_messages(
     """
     service = _get_service(runtime)
     try:
-        messages = service.run_on_event_loop(service.get_messages, int(channel_id), limit)
+        messages = await service.get_messages(int(channel_id), limit)
         content = PromptTemplate.from_template(DISCORD_MESSAGES_TMPL).format(
             channel_id=channel_id,
             messages="\n".join(str(m) for m in messages),
@@ -55,7 +55,7 @@ def discord_get_messages(
 
 
 @tool
-def discord_send_message(
+async def discord_send_message(
     channel_id: str,
     content: str,
     runtime: ToolRuntime[DiscordContext],
@@ -66,9 +66,7 @@ def discord_send_message(
     """指定チャンネルへメッセージを投稿する. ※この関数を呼び出さない限り、テキスト出力はユーザーに届かない."""  # noqa: E501
     service = _get_service(runtime)
     try:
-        service.run_on_event_loop(
-            service.send_message, int(channel_id), content, suppress_embeds=suppress_embeds
-        )
+        await service.send_message(int(channel_id), content, suppress_embeds=suppress_embeds)
         return "Message sent successfully."
     except Exception as ex:
         logger = logging.getLogger(__name__)
@@ -77,7 +75,7 @@ def discord_send_message(
 
 
 @tool
-def discord_mention_user(
+async def discord_mention_user(
     channel_id: str,
     user_id: str,
     content: str,
@@ -93,8 +91,7 @@ def discord_mention_user(
     """
     service = _get_service(runtime)
     try:
-        service.run_on_event_loop(
-            service.mention_user,
+        await service.mention_user(
             int(channel_id),
             int(user_id),
             content,
@@ -108,7 +105,7 @@ def discord_mention_user(
 
 
 @tool
-def discord_reply_message(
+async def discord_reply_message(
     channel_id: str,
     message_id: str,
     content: str,
@@ -120,8 +117,7 @@ def discord_reply_message(
     """指定メッセージへ返信する."""
     service = _get_service(runtime)
     try:
-        service.run_on_event_loop(
-            service.reply_message,
+        await service.reply_message(
             int(channel_id),
             int(message_id),
             content,

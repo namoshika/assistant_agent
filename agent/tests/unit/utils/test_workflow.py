@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
-from threading import Event
 from typing import Unpack, cast
 from unittest.mock import MagicMock
 
@@ -119,7 +118,7 @@ class TestMergePipe:
 
 
 class TestAgent:
-    def test_invoke_01(self):
+    async def test_ainvoke_01(self):
         """入力をグラフへ渡し、ツール呼び出しから最終応答までの生成分だけを返すこと.
 
         観点1: 渡した messages が順にグラフへ渡されること
@@ -148,7 +147,7 @@ class TestAgent:
         ]
         received: list[BaseMessage] = []
 
-        def respond(state: MessagesState):
+        async def respond(state: MessagesState):
             received.extend(state["messages"])
             return {"messages": generated}
 
@@ -156,7 +155,7 @@ class TestAgent:
         agent = Agent(graph, {}, "sample")
 
         # 試験実施
-        result = agent.invoke(inputs)
+        result = await agent.ainvoke(inputs)
 
         # 結果検証
         # 観点1: 渡した messages が順にグラフへ渡されること
@@ -167,7 +166,7 @@ class TestAgent:
         # 観点4: ID が重複する入力でも、戻り値が生成分のみで、入力の ID が変わらないこと
         assert [message.id for message in inputs] == ["same", "previous", "same"]
 
-    def test_invoke_02(self):
+    async def test_ainvoke_02(self):
         """組み立て時の context、呼び出し時の context、agent_id をグラフへ渡すこと.
 
         観点1: グラフの context に、組み立て時の context、呼び出し時の context、
@@ -175,39 +174,39 @@ class TestAgent:
         """
         # 試験準備
         graph = MagicMock(spec=CompiledStateGraph)
-        graph.invoke.side_effect = lambda input, **_: GraphOutput(
+        graph.ainvoke.side_effect = lambda input, **_: GraphOutput(
             value={"messages": [*input["messages"], AIMessage("応答")]}
         )
         services = cast(CommonContext, {"sample_retriever": "retriever"})
         agent = Agent(graph, services, "sample")
 
         # 試験実施
-        agent.invoke([HumanMessage("入力")], {"request_id": "turn"})
+        await agent.ainvoke([HumanMessage("入力")], {"request_id": "turn"})
 
         # 結果検証
         # 観点1
-        assert graph.invoke.call_args.kwargs["context"] == {
+        assert graph.ainvoke.call_args.kwargs["context"] == {
             "sample_retriever": "retriever",
             "request_id": "turn",
             "agent_id": "sample",
         }
 
-    def test_invoke_03(self):
+    async def test_ainvoke_03(self):
         """グラフの例外を呼び出し元へ送出すること.
 
         観点1: グラフの実行中の例外が呼び出し元へ送出されること
         """
         # 試験準備
         graph = MagicMock(spec=CompiledStateGraph)
-        graph.invoke.side_effect = ValueError("実行エラー")
+        graph.ainvoke.side_effect = ValueError("実行エラー")
         agent = Agent(graph, {}, "sample")
 
         # 試験実施、結果検証
         # 観点1
         with pytest.raises(ValueError, match="実行エラー"):
-            agent.invoke([HumanMessage("入力")])
+            await agent.ainvoke([HumanMessage("入力")])
 
-    def test_invoke_04(self):
+    async def test_ainvoke_04(self):
         """空の入力ではグラフを実行せず例外を送出すること.
 
         観点1: messages が空の場合、グラフを実行せず ValueError が送出されること
@@ -219,8 +218,8 @@ class TestAgent:
         # 試験実施、結果検証
         # 観点1
         with pytest.raises(ValueError, match="messages"):
-            agent.invoke([])
-        graph.invoke.assert_not_called()
+            await agent.ainvoke([])
+        graph.ainvoke.assert_not_called()
 
     def test_agent_id_01(self):
         """コンストラクタに渡した agent_id を返すこと.
@@ -243,21 +242,21 @@ class TestStatefulAgent:
     ):
         """履歴を付与し、今回の入力と生成分を保存して最終応答を配信すること.
 
-        観点1: 読み出した履歴の後ろに入力を連結して Agent.invoke() を呼ぶこと
+        観点1: 読み出した履歴の後ろに入力を連結して Agent.ainvoke() を呼ぶこと
         観点2: 最終応答が、入力の context を引き継いで配信されること
         観点3: 入力と生成メッセージ（ツール呼び出し、ツール結果、reasoning ブロック）が
             そのまま履歴へ追記されること
         """
         # 試験準備
         old_message = HumanMessage("以前の入力")
-        history_store.append("sample", [old_message])
+        await history_store.append("sample", [old_message])
         generated = [
             AIMessage("", tool_calls=[{"name": "lookup", "args": {}, "id": "call-1"}]),
             ToolMessage("検索結果", tool_call_id="call-1"),
             AIMessage([{"type": "reasoning", "summary": []}, "応答"]),
         ]
         agent = MagicMock(spec=Agent)
-        agent.invoke.return_value = generated
+        agent.ainvoke.return_value = generated
         compressor = self._no_compression()
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
         invocation = _invocation("新着", request_id="new")
@@ -270,14 +269,14 @@ class TestStatefulAgent:
 
         # 結果検証
         # 観点1
-        agent.invoke.assert_called_once_with([old_message, message], invocation["context"])
+        agent.ainvoke.assert_awaited_once_with([old_message, message], invocation["context"])
         # 観点2
         assert response == {
             "input": {"messages": [generated[-1]]},
             "context": invocation["context"],
         }
         # 観点3: 入力と生成メッセージがそのまま履歴へ追記されること
-        _, records = history_store.load("sample")
+        _, records = await history_store.load("sample")
         assert [row.message for row in records] == [old_message, message, *generated]
 
     async def test_on_received_02(
@@ -295,7 +294,7 @@ class TestStatefulAgent:
         # 試験準備
         reply = AIMessage("次の応答")
         agent = MagicMock(spec=Agent)
-        agent.invoke.side_effect = [ValueError("実行エラー"), [reply]]
+        agent.ainvoke.side_effect = [ValueError("実行エラー"), [reply]]
         compressor = self._no_compression()
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
         invocation = _invocation("失敗", request_id="failed")
@@ -311,7 +310,7 @@ class TestStatefulAgent:
         assert error["context"] == invocation["context"]
         assert isinstance(error["input"]["messages"][0], AIMessage)
         # 観点2
-        assert history_store.load("sample") == (None, [])
+        assert await history_store.load("sample") == (None, [])
         # 観点3
         assert await self._send(stateful_agent, replies, "再入力") == reply
 
@@ -322,27 +321,26 @@ class TestStatefulAgent:
     ):
         """先行入力の処理が終わってから、後続入力を処理すること.
 
-        観点1: 先行入力の処理中は、後続入力の Agent.invoke() が呼ばれないこと
+        観点1: 先行入力の処理中は、後続入力の Agent.ainvoke() が呼ばれないこと
         観点2: 後続入力は、先行入力とその応答が保存された履歴を付けて処理されること
         """
         # 試験準備
-        loop = asyncio.get_running_loop()
         entered = asyncio.Event()
-        release = Event()
+        release = asyncio.Event()
         first_invocation = _invocation("最初")
         second_invocation = _invocation("次")
         first = first_invocation["input"]["messages"][0]
         second = second_invocation["input"]["messages"][0]
         reply = AIMessage("応答")
 
-        def block_first_until_released(messages, _context):
+        async def block_first_until_released(messages, _context):
             if messages == [first]:
-                loop.call_soon_threadsafe(entered.set)
-                assert release.wait(_TIMEOUT_SECONDS)
+                entered.set()
+                await asyncio.wait_for(release.wait(), timeout=_TIMEOUT_SECONDS)
             return [reply]
 
         agent = MagicMock(spec=Agent)
-        agent.invoke.side_effect = block_first_until_released
+        agent.ainvoke.side_effect = block_first_until_released
         compressor = self._no_compression()
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
 
@@ -353,16 +351,16 @@ class TestStatefulAgent:
             await asyncio.wait_for(entered.wait(), timeout=_TIMEOUT_SECONDS)
             stateful_agent.on_received(second_invocation)
             await asyncio.sleep(0)
-            # 観点1: 先行入力の処理中は、後続入力の Agent.invoke() が呼ばれないこと
+            # 観点1: 先行入力の処理中は、後続入力の Agent.ainvoke() が呼ばれないこと
             assert replies.empty()
-            agent.invoke.assert_called_once()
+            agent.ainvoke.assert_called_once()
         finally:
             release.set()
         await asyncio.wait_for(replies.get(), timeout=_TIMEOUT_SECONDS)
         await asyncio.wait_for(replies.get(), timeout=_TIMEOUT_SECONDS)
 
         # 観点2: 後続入力は、先行入力とその応答が保存された履歴を付けて処理されること
-        agent.invoke.assert_called_with([first, reply, second], {})
+        agent.ainvoke.assert_called_with([first, reply, second], {})
 
     async def test_on_received_04(
         self,
@@ -371,7 +369,7 @@ class TestStatefulAgent:
     ):
         """自身宛て、またはエージェントの指定がない入力だけを処理すること.
 
-        観点1: context["agent_id"] が自身と不一致の場合、Agent.invoke() が呼ばれないこと
+        観点1: context["agent_id"] が自身と不一致の場合、Agent.ainvoke() が呼ばれないこと
         観点2: 一致する場合、または agent_id を含まない場合は処理されること
         """
         # 試験準備
@@ -379,7 +377,7 @@ class TestStatefulAgent:
         for_self = _invocation("自身宛て", agent_id="sample")
         for_anyone = _invocation("指定なし")
         agent = MagicMock(spec=Agent)
-        agent.invoke.return_value = [AIMessage("応答")]
+        agent.ainvoke.return_value = [AIMessage("応答")]
         compressor = self._no_compression()
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
 
@@ -393,11 +391,11 @@ class TestStatefulAgent:
 
         # 結果検証
         # 観点1
-        assert agent.invoke.call_count == 2
-        assert agent.invoke.call_args_list[0].args[0] == for_self["input"]["messages"]
+        assert agent.ainvoke.call_count == 2
+        assert agent.ainvoke.call_args_list[0].args[0] == for_self["input"]["messages"]
         # 観点2
         assert addressed["context"] == for_self["context"]
-        assert agent.invoke.call_args_list[1].args[0][-1] == for_anyone["input"]["messages"][0]
+        assert agent.ainvoke.call_args_list[1].args[0][-1] == for_anyone["input"]["messages"][0]
 
     async def test_on_received_05(
         self,
@@ -419,7 +417,7 @@ class TestStatefulAgent:
         mocker.patch("mlflow.get_last_active_trace_id", return_value="tr-123")
         summary = HumanMessage("要約", additional_kwargs={"lc_source": "summarization"})
         agent = MagicMock(spec=Agent)
-        agent.invoke.return_value = [AIMessage("応答")]
+        agent.ainvoke.return_value = [AIMessage("応答")]
         compressor = MagicMock(spec=HistoryCompressor)
         compressor.needs_compression.return_value = False
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
@@ -438,7 +436,7 @@ class TestStatefulAgent:
         previous_summary, records = compressor.compress.call_args.args
         assert previous_summary is None
         assert [row.message.text for row in records] == ["短い入力", "応答", "圧縮対象", "応答"]
-        assert history_store.load("sample") == (summary, [])
+        assert await history_store.load("sample") == (summary, [])
         assert (
             "Compressed history (agent_id: sample, "
             f"covered_until: {records[-1].history_id}, trace_id: tr-123)"
@@ -447,7 +445,7 @@ class TestStatefulAgent:
         # 観点3
         compressor.compress.side_effect = ValueError("失敗")
         assert (await self._send(stateful_agent, replies, "失敗する圧縮")).text == "応答"
-        saved_summary, records = history_store.load("sample")
+        saved_summary, records = await history_store.load("sample")
         assert saved_summary == summary
         assert [row.message.text for row in records] == ["失敗する圧縮", "応答"]
         compressor.needs_compression.return_value = False
@@ -466,7 +464,7 @@ class TestStatefulAgent:
         """
         # 試験準備
         agent = MagicMock(spec=Agent)
-        agent.invoke.return_value = [AIMessage("応答")]
+        agent.ainvoke.return_value = [AIMessage("応答")]
         compressor = self._no_compression()
         stateful_agent, replies = create_stateful_agent(agent, history_store, compressor)
 
@@ -486,7 +484,7 @@ class TestStatefulAgent:
         # 観点3
         stateful_agent.start()
         await asyncio.wait_for(replies.get(), timeout=_TIMEOUT_SECONDS)
-        assert agent.invoke.call_count == 2
+        assert agent.ainvoke.call_count == 2
 
     async def test_stop_01(
         self,
@@ -500,16 +498,15 @@ class TestStatefulAgent:
         """
         # 試験準備
         entered = asyncio.Event()
-        release = Event()
-        loop = asyncio.get_running_loop()
+        release = asyncio.Event()
 
-        def block_until_released(_messages, _context):
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(_TIMEOUT_SECONDS)
+        async def block_until_released(_messages, _context):
+            entered.set()
+            await asyncio.wait_for(release.wait(), timeout=_TIMEOUT_SECONDS)
             return [AIMessage("完了")]
 
         agent = MagicMock(spec=Agent)
-        agent.invoke.side_effect = block_until_released
+        agent.ainvoke.side_effect = block_until_released
         stateful_agent, _ = create_stateful_agent(agent, history_store, self._no_compression())
         stateful_agent.start()
         stateful_agent.on_received(_invocation("実行中"))
@@ -529,10 +526,10 @@ class TestStatefulAgent:
 
         # 結果検証
         # 観点1: 停止時に実行中の処理の完了を待つこと
-        _, records = history_store.load("sample")
+        _, records = await history_store.load("sample")
         assert [row.message.text for row in records] == ["実行中", "完了"]
         # 観点2: キューに残った入力の処理を開始しないこと
-        agent.invoke.assert_called_once()
+        agent.ainvoke.assert_called_once()
 
     @staticmethod
     def _no_compression() -> MagicMock:
@@ -579,7 +576,7 @@ class TestHistoryCompressor:
         # 観点3
         assert not compressor.needs_compression(AIMessage("応答"), None, self._records(short))
 
-    def test_compress_01(self):
+    async def test_compress_01(self):
         """古いメッセージを前回の要約と合わせて要約し、末尾を残すこと.
 
         keep_tokens を新しい2件の合計とし、古い2件を要約させる。
@@ -593,13 +590,13 @@ class TestHistoryCompressor:
         """
         # 試験準備
         llm = MagicMock(spec=BaseChatModel)
-        llm.invoke.return_value = AIMessage(" 今回の要約 ")
+        llm.ainvoke.return_value = AIMessage(" 今回の要約 ")
         newest = [HumanMessage("新しい入力"), AIMessage("新しい応答")]
         records = self._records(HumanMessage("古い入力" * 20), AIMessage("古い応答" * 20), *newest)
         compressor = HistoryCompressor(llm, keep_tokens=self._tokens(*newest))
 
         # 試験実施
-        result = compressor.compress(HumanMessage("前回の要約"), records)
+        result = await compressor.compress(HumanMessage("前回の要約"), records)
 
         # 結果検証
         assert result is not None
@@ -609,13 +606,13 @@ class TestHistoryCompressor:
         # 観点2
         assert covered_until == records[1].history_id
         # 観点3
-        prompt = llm.invoke.call_args.args[0]
+        prompt = llm.ainvoke.call_args.args[0]
         assert prompt.index("前回の要約") < prompt.index("古い入力")
         # 観点4
-        assert compressor.compress(None, records[2:]) is None
-        assert llm.invoke.call_count == 1
+        assert await compressor.compress(None, records[2:]) is None
+        assert llm.ainvoke.call_count == 1
 
-    def test_compress_02(self):
+    async def test_compress_02(self):
         """境界がツール結果に当たる場合、ツール呼び出しから残すこと.
 
         keep_tokens をツール結果と最終応答の合計とし、境界をツール結果に当てる。
@@ -625,7 +622,7 @@ class TestHistoryCompressor:
         """
         # 試験準備
         llm = MagicMock(spec=BaseChatModel)
-        llm.invoke.return_value = AIMessage("要約")
+        llm.ainvoke.return_value = AIMessage("要約")
         tool_call = AIMessage("", tool_calls=[{"name": "lookup", "args": {}, "id": "call-1"}])
         tool_result = ToolMessage("結果" * 45, tool_call_id="call-1")
         final = AIMessage("応答")
@@ -633,7 +630,7 @@ class TestHistoryCompressor:
         compressor = HistoryCompressor(llm, keep_tokens=self._tokens(tool_result, final))
 
         # 試験実施
-        result = compressor.compress(None, records)
+        result = await compressor.compress(None, records)
 
         # 結果検証
         assert result is not None
@@ -641,7 +638,7 @@ class TestHistoryCompressor:
         # 観点1
         assert covered_until == records[0].history_id
 
-    def test_compress_03(self):
+    async def test_compress_03(self):
         """要約の入力上限を超える場合、塊に分けて要約を重ねること.
 
         入力上限を「途中の要約 + 60文字のメッセージ1件」とする。1回目は要約が無いが、
@@ -653,7 +650,7 @@ class TestHistoryCompressor:
         """
         # 試験準備
         llm = MagicMock(spec=BaseChatModel)
-        llm.invoke.side_effect = [AIMessage("要約甲"), AIMessage("要約乙"), AIMessage("要約丙")]
+        llm.ainvoke.side_effect = [AIMessage("要約甲"), AIMessage("要約乙"), AIMessage("要約丙")]
         first, second, third = "甲" * 120, "乙" * 60, "丙" * 60
         newest = [HumanMessage("新着"), AIMessage("応答")]
         records = self._records(
@@ -667,10 +664,10 @@ class TestHistoryCompressor:
         )
 
         # 試験実施
-        result = compressor.compress(None, records)
+        result = await compressor.compress(None, records)
 
         # 結果検証
-        prompts = [call.args[0] for call in llm.invoke.call_args_list]
+        prompts = [call.args[0] for call in llm.ainvoke.call_args_list]
         # 観点1
         assert len(prompts) == 3
         assert prompts[1].index("要約甲") < prompts[1].index(second)
@@ -685,7 +682,7 @@ class TestHistoryCompressor:
         assert summary == self._summary_message("要約丙")
         assert covered_until == records[2].history_id
 
-    def test_compress_04(self):
+    async def test_compress_04(self):
         """直前の要約とメッセージ1件が入力上限に収まらない場合、例外を送出すること.
 
         観点1: メッセージ1件が input_max_tokens に収まらない場合、ValueError が送出されること
@@ -701,7 +698,7 @@ class TestHistoryCompressor:
         # 試験実施、結果検証
         # 観点1
         with pytest.raises(ValueError, match="入力上限"):
-            compressor.compress(None, self._records(message))
+            await compressor.compress(None, self._records(message))
 
     @staticmethod
     def _records(*messages: BaseMessage) -> list[HistoryRecord]:

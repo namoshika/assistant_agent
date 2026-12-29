@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -9,7 +9,7 @@ from assistant_agent.services.discord import DiscordIncomingMessage, DiscordServ
 from tests.helpers import fake_chat_model
 
 
-def test_discord_get_messages_01():
+async def test_discord_get_messages_01():
     """指定チャンネルの直近メッセージ一覧を取得できるか確認.
 
     観点1（R013・R014）: service.get_messages(channel_id, limit) が正しい引数で呼ばれること
@@ -42,7 +42,7 @@ def test_discord_get_messages_01():
         ),
     ]
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=messages)
+    m_service.get_messages = AsyncMock(return_value=messages)
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -60,14 +60,14 @@ def test_discord_get_messages_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="直近のメッセージを見せて")]},
         context={"discord_services": {"agent": m_service}, "agent_id": "agent"},
     )
 
     # 結果検証
     # 観点1: service.get_messages(channel_id, limit) が正しい引数で呼ばれること
-    m_service.run_on_event_loop.assert_called_once_with(m_service.get_messages, 111, 5)
+    m_service.get_messages.assert_awaited_once_with(111, 5)
     # 観点2: 取得した各メッセージの内容が ToolMessage.content に含まれること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert "こんにちは" in tool_msg.content
@@ -78,14 +78,14 @@ def test_discord_get_messages_01():
     assert "111" in tool_msg.content
 
 
-def test_discord_get_messages_02():
+async def test_discord_get_messages_02():
     """引数 limit を省略した場合、既定値 10 で取得されることを確認.
 
     観点1: service.get_messages(channel_id, limit) が limit=10 で呼ばれること
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(return_value=[])
+    m_service.get_messages = AsyncMock(return_value=[])
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -103,23 +103,23 @@ def test_discord_get_messages_02():
     )
 
     # 試験実施
-    agent.invoke(
+    await agent.ainvoke(
         {"messages": [HumanMessage(content="直近のメッセージを見せて")]},
         context={"discord_services": {"agent": m_service}, "agent_id": "agent"},
     )
 
     # 結果検証
     # 観点1
-    m_service.run_on_event_loop.assert_called_once_with(m_service.get_messages, 111, 10)
+    m_service.get_messages.assert_awaited_once_with(111, 10)
 
 
-def test_discord_get_messages_03():
+async def test_discord_get_messages_03():
     """取得に失敗した場合、エラーであることと原因がエージェントへ伝わることを確認.
 
     観点1: ToolMessage の内容に例外の型名と内容が含まれること
     """
     # 試験準備、試験実施
-    tool_msg = _run_failing_tool(
+    tool_msg = await _run_failing_tool(
         tools.discord_get_messages,
         {"channel_id": "111", "limit": 5},
         RuntimeError("接続できません"),
@@ -131,7 +131,7 @@ def test_discord_get_messages_03():
     assert "接続できません" in tool_msg.content
 
 
-def test_discord_send_message_01():
+async def test_discord_send_message_01():
     """指定チャンネルへメッセージを投稿できるか確認.
 
     観点1（R013・R014）: service.send_message(channel_id, content, suppress_embeds) が
@@ -141,9 +141,7 @@ def test_discord_send_message_01():
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock()
     m_other = MagicMock(spec=DiscordService)
-    m_other.run_on_event_loop = MagicMock()
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -161,7 +159,7 @@ def test_discord_send_message_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="投稿して")]},
         context={
             "discord_services": {"agent": m_service, "other": m_other},
@@ -171,17 +169,15 @@ def test_discord_send_message_01():
 
     # 結果検証
     # 観点1: service.send_message(channel_id, content, suppress_embeds) が正しい引数で呼ばれること
-    m_service.run_on_event_loop.assert_called_once_with(
-        m_service.send_message, 111, "hello", suppress_embeds=True
-    )
+    m_service.send_message.assert_awaited_once_with(111, "hello", suppress_embeds=True)
     # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
     # 観点3: agent_id に対応しないサービスは呼ばれないこと
-    m_other.run_on_event_loop.assert_not_called()
+    m_other.send_message.assert_not_called()
 
 
-def test_discord_send_message_02():
+async def test_discord_send_message_02():
     """投稿に失敗した場合、エラーであることと原因がエージェントへ伝わることを確認.
 
     観点1: ToolMessage の内容に例外の型名と内容が含まれること
@@ -189,10 +185,10 @@ def test_discord_send_message_02():
     """
     # 試験準備、試験実施
     args = {"channel_id": "111", "content": "hello"}
-    with_message = _run_failing_tool(
+    with_message = await _run_failing_tool(
         tools.discord_send_message, args, RuntimeError("接続できません")
     )
-    without_message = _run_failing_tool(tools.discord_send_message, args, AssertionError())
+    without_message = await _run_failing_tool(tools.discord_send_message, args, AssertionError())
 
     # 結果検証
     # 観点1
@@ -202,7 +198,7 @@ def test_discord_send_message_02():
     assert "AssertionError" in without_message.content
 
 
-def test_discord_mention_user_01():
+async def test_discord_mention_user_01():
     """指定チャンネルでユーザーへメンション付き投稿ができるか確認.
 
     観点1（R013・R014）: service.mention_user(channel_id, user_id, content, suppress_embeds) が
@@ -211,7 +207,6 @@ def test_discord_mention_user_01():
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock()
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -234,22 +229,20 @@ def test_discord_mention_user_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="メンションして投稿して")]},
         context={"discord_services": {"agent": m_service}, "agent_id": "agent"},
     )
 
     # 結果検証
     # 観点1: service.mention_user() が正しい引数で呼ばれること
-    m_service.run_on_event_loop.assert_called_once_with(
-        m_service.mention_user, 111, 222, "hello", suppress_embeds=True
-    )
+    m_service.mention_user.assert_awaited_once_with(111, 222, "hello", suppress_embeds=True)
     # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
 
 
-def test_discord_mention_user_02():
+async def test_discord_mention_user_02():
     """メンション付きの投稿に失敗した場合、エラーであることと原因がエージェントへ伝わることを確認.
 
     観点1: ToolMessage の内容に例外の型名と内容が含まれること
@@ -257,10 +250,10 @@ def test_discord_mention_user_02():
     """
     # 試験準備、試験実施
     args = {"channel_id": "111", "user_id": "222", "content": "hello"}
-    with_message = _run_failing_tool(
+    with_message = await _run_failing_tool(
         tools.discord_mention_user, args, RuntimeError("接続できません")
     )
-    without_message = _run_failing_tool(tools.discord_mention_user, args, AssertionError())
+    without_message = await _run_failing_tool(tools.discord_mention_user, args, AssertionError())
 
     # 結果検証
     # 観点1
@@ -270,7 +263,7 @@ def test_discord_mention_user_02():
     assert "AssertionError" in without_message.content
 
 
-def test_discord_reply_message_01():
+async def test_discord_reply_message_01():
     """指定メッセージへ返信できるか確認.
 
     観点1（R013・R014）: service.reply_message(channel_id, message_id, content, suppress_embeds) が
@@ -279,7 +272,6 @@ def test_discord_reply_message_01():
     """
     # 試験準備
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock()
     ai_msg = AIMessage(
         content="",
         tool_calls=[
@@ -302,22 +294,20 @@ def test_discord_reply_message_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="返信して")]},
         context={"discord_services": {"agent": m_service}, "agent_id": "agent"},
     )
 
     # 結果検証
     # 観点1: service.reply_message() が正しい引数で呼ばれること
-    m_service.run_on_event_loop.assert_called_once_with(
-        m_service.reply_message, 111, 333, "hello", suppress_embeds=True
-    )
+    m_service.reply_message.assert_awaited_once_with(111, 333, "hello", suppress_embeds=True)
     # 観点2: 投稿完了を示す ToolMessage が返ること
     tool_msg = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_msg.content == "Message sent successfully."
 
 
-def test_discord_reply_message_02():
+async def test_discord_reply_message_02():
     """返信に失敗した場合、エラーであることと原因がエージェントへ伝わることを確認.
 
     観点1: ToolMessage の内容に例外の型名と内容が含まれること
@@ -325,10 +315,10 @@ def test_discord_reply_message_02():
     """
     # 試験準備、試験実施
     args = {"channel_id": "111", "message_id": "333", "content": "hello"}
-    with_message = _run_failing_tool(
+    with_message = await _run_failing_tool(
         tools.discord_reply_message, args, RuntimeError("接続できません")
     )
-    without_message = _run_failing_tool(tools.discord_reply_message, args, AssertionError())
+    without_message = await _run_failing_tool(tools.discord_reply_message, args, AssertionError())
 
     # 結果検証
     # 観点1
@@ -338,16 +328,17 @@ def test_discord_reply_message_02():
     assert "AssertionError" in without_message.content
 
 
-def _run_failing_tool(tool: BaseTool, args: dict, error: Exception) -> ToolMessage:
+async def _run_failing_tool(tool: BaseTool, args: dict, error: Exception) -> ToolMessage:
     """DiscordService の呼び出しが error で失敗する状態で tool を実行し、ToolMessage を返す."""
     m_service = MagicMock(spec=DiscordService)
-    m_service.run_on_event_loop = MagicMock(side_effect=error)
+    for name in ("get_messages", "send_message", "mention_user", "reply_message"):
+        getattr(m_service, name).side_effect = error
     ai_msg = AIMessage(
         content="",
         tool_calls=[{"name": tool.name, "args": args, "id": "1", "type": "tool_call"}],
     )
     agent = create_agent(model=fake_chat_model(ai_msg, "完了しました。"), tools=[tool])
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="実行して")]},
         context={"discord_services": {"agent": m_service}, "agent_id": "agent"},
     )

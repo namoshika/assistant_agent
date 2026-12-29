@@ -9,7 +9,7 @@ from assistant_agent.services.dispatcher import Dispatch, DispatcherService
 from tests.helpers import fake_chat_model
 
 
-def test_dispatcher_invoke_at_01():
+async def test_dispatcher_invoke_at_01():
     """ツール dispatcher_invoke_at が DispatcherService.invoke() を正しい引数で呼ぶことを確認.
 
     観点1: agent_id、content、datetime を含む形で単発予定として invoke() が呼ばれること
@@ -44,7 +44,7 @@ def test_dispatcher_invoke_at_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="来週の9時に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -52,7 +52,7 @@ def test_dispatcher_invoke_at_01():
 
     # 結果検証
     # 観点1: agent_id、content、datetime を含む形で単発予定として invoke() が呼ばれること
-    m_service.invoke.assert_called_once()
+    m_service.invoke.assert_awaited_once()
     agent_id, prompt, called_at, interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
     assert prompt == "おはよう"
@@ -64,7 +64,7 @@ def test_dispatcher_invoke_at_01():
     assert called_at == expected_at_utc
 
 
-def test_dispatcher_invoke_at_02():
+async def test_dispatcher_invoke_at_02():
     """不正な日時文字列を渡した場合、Pydantic の検証で弾かれることを確認.
 
     観点1（R017）: DispatcherService.invoke() が呼ばれず、ToolMessage がエラー内容を
@@ -89,7 +89,7 @@ def test_dispatcher_invoke_at_02():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="明日の9時に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -97,12 +97,12 @@ def test_dispatcher_invoke_at_02():
 
     # 結果検証
     # 観点1: DispatcherService.invoke() が呼ばれず、ToolMessage がエラー内容を含んで返ること
-    m_service.invoke.assert_not_called()
+    m_service.invoke.assert_not_awaited()
     tool_message = result["messages"][2]
     assert tool_message.status == "error"
 
 
-def test_dispatcher_invoke_delay_01():
+async def test_dispatcher_invoke_delay_01():
     """ツール dispatcher_invoke_delay が DispatcherService.invoke() を正しく呼ぶことを確認.
 
     観点1: agent_id、content とともに、delay_value, delay_unit から換算した at、
@@ -145,7 +145,7 @@ def test_dispatcher_invoke_delay_01():
     before_call = datetime.now(UTC)
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="5分後に伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -153,7 +153,7 @@ def test_dispatcher_invoke_delay_01():
 
     # 結果検証
     # 観点1: 換算した at、interval_seconds で invoke() が呼ばれ、戻り値が ToolMessage に含まれること
-    m_service.invoke.assert_called_once()
+    m_service.invoke.assert_awaited_once()
     agent_id, prompt, called_at, called_interval_seconds = m_service.invoke.call_args[0]
     assert agent_id == "test-agent"
     assert prompt == "こんにちは"
@@ -182,7 +182,7 @@ def test_dispatcher_invoke_delay_01():
     before_default_call = datetime.now(UTC)
 
     # 試験実施
-    result_default = agent_default.invoke(
+    result_default = await agent_default.ainvoke(
         {"messages": [HumanMessage(content="今すぐ伝えて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -199,7 +199,7 @@ def test_dispatcher_invoke_delay_01():
     assert "dispatch-1" in tool_message_default.content
 
 
-def test_dispatcher_cancel_01():
+async def test_dispatcher_cancel_01():
     """ツール dispatcher_cancel が DispatcherService.cancel_dispatch() を呼ぶことを確認.
 
     観点1: agent_id、dispatch_id とともに呼ばれること
@@ -226,7 +226,7 @@ def test_dispatcher_cancel_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="予定を消して")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -234,7 +234,7 @@ def test_dispatcher_cancel_01():
 
     # 結果検証
     # 観点1: agent_id、dispatch_id とともに呼ばれること
-    m_service.cancel_dispatch.assert_called_once_with("test-agent", "dispatch-1")
+    m_service.cancel_dispatch.assert_awaited_once_with("test-agent", "dispatch-1")
     # 観点2: 戻り値が content には人間可読な文言、artifact には bool として返ること
     tool_message = result["messages"][2]
     assert tool_message.content == "Success"
@@ -260,7 +260,7 @@ def test_dispatcher_cancel_01():
     )
 
     # 試験実施
-    result_missing = agent_missing.invoke(
+    result_missing = await agent_missing.ainvoke(
         {"messages": [HumanMessage(content="予定を消して")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -273,7 +273,7 @@ def test_dispatcher_cancel_01():
     assert tool_message_missing.artifact is False
 
 
-def test_dispatcher_get_01():
+async def test_dispatcher_get_01():
     """ツール dispatcher_get が DispatcherService.get_dispatch() の結果を整形して返すことを確認.
 
     観点1: agent_id、dispatch_id とともに get_dispatch() が呼ばれ、結果の文字列表現が返ること
@@ -306,7 +306,7 @@ def test_dispatcher_get_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="dispatch-1 の予定を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -314,14 +314,14 @@ def test_dispatcher_get_01():
 
     # 結果検証
     # 観点1: agent_id、dispatch_id とともに get_dispatch() が呼ばれ、結果の文字列表現が返ること
-    m_service.get_dispatch.assert_called_once_with("test-agent", "dispatch-1")
+    m_service.get_dispatch.assert_awaited_once_with("test-agent", "dispatch-1")
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
     # 観点2: 100文字を超えるメッセージ内容が切り詰められず全文含まれること
     assert long_content in tool_message.content
 
 
-def test_dispatcher_get_02():
+async def test_dispatcher_get_02():
     """get_dispatch() が None を返す場合の挙動を確認.
 
     観点1: 見つからない旨を示す文字列が返り、例外が送出されないこと
@@ -346,7 +346,7 @@ def test_dispatcher_get_02():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="not-exist の予定を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -359,7 +359,7 @@ def test_dispatcher_get_02():
     assert tool_message.content
 
 
-def test_dispatcher_list_01():
+async def test_dispatcher_list_01():
     """ツール dispatcher_list が DispatcherService.list_dispatch() の結果を整形して返すことを確認.
 
     観点1: agent_id とともに list_dispatch() が呼ばれ、結果が dispatch_id、繰り返し間隔、
@@ -398,7 +398,7 @@ def test_dispatcher_list_01():
     )
 
     # 試験実施
-    result = agent.invoke(
+    result = await agent.ainvoke(
         {"messages": [HumanMessage(content="予定一覧を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},
@@ -406,7 +406,7 @@ def test_dispatcher_list_01():
 
     # 結果検証
     # 観点1: list_dispatch() の結果が、ID、間隔、次回時刻、内容を含む文字列で返ること
-    m_service.list_dispatch.assert_called_once_with("test-agent")
+    m_service.list_dispatch.assert_awaited_once_with("test-agent")
     tool_message = result["messages"][2]
     assert "dispatch-1" in tool_message.content
     assert "dispatch-2" in tool_message.content
@@ -432,7 +432,7 @@ def test_dispatcher_list_01():
     )
 
     # 試験実施
-    result_empty = agent_empty.invoke(
+    result_empty = await agent_empty.ainvoke(
         {"messages": [HumanMessage(content="予定一覧を見せて")]},
         config={"configurable": {"thread_id": "thread-1"}},
         context={"dispatcher_service": m_service, "agent_id": "test-agent"},

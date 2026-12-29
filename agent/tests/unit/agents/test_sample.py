@@ -5,7 +5,7 @@ from assistant_agent.agents import sample
 from tests.helpers import fake_chat_model
 
 
-def test_build_agent_01(mocker: MockerFixture) -> None:
+async def test_build_agent_01(mocker: MockerFixture) -> None:
     """build_agent() が返す Agent が渡したメッセージに応答すること."""
     # 試験準備
     mocker.patch(
@@ -14,7 +14,7 @@ def test_build_agent_01(mocker: MockerFixture) -> None:
     agent = sample.build_agent("sample", {})
 
     # 試験実施
-    result = agent.invoke([HumanMessage("こんにちは")])
+    result = await agent.ainvoke([HumanMessage("こんにちは")])
 
     # 結果検証
     assert result[-1].text == "こんにちは。"

@@ -8,8 +8,8 @@ from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import HumanMessage
-from sqlalchemy import Engine, delete, func, literal_column, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, func, literal_column, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from assistant_agent.entities import base
 from assistant_agent.entities.postgres import DispatchEntity
@@ -92,36 +92,39 @@ class DispatcherService:
 
     ONE_SHOT = -1
 
-    def __init__(self, dispatch_entity: type, sa_engine: Engine) -> None:
+    def __init__(self, dispatch_entity: type, sa_engine: AsyncEngine) -> None:
         """予定を dispatch_entity のテーブル（sa_engine 経由）で管理する状態で初期化する."""
         self._entity = dispatch_entity
         self._engine = sa_engine
 
-    def setup(self, agent_ids: list[str]) -> None:
+    async def setup(self, agent_ids: list[str]) -> None:
         """テーブルを作成し、起動するエージェントの期限切れ単発予定を削除する.
 
         プロセス起動時に呼ばれる想定。停止中に run_at を過ぎた単発予定が emit されず
         一括発火しないよう、テーブル作成後に削除する（繰り返し予定は対象外）。
         """
         entity = self._entity
-        entity.metadata.create_all(self._engine)
-        with Session(self._engine) as session:
-            session.execute(
+        async with self._engine.begin() as conn:
+            await conn.run_sync(entity.metadata.create_all)
+        async with AsyncSession(self._engine) as session:
+            await session.execute(
                 delete(entity).where(
                     entity.agent_id.in_(agent_ids),
                     entity.run_at <= datetime.now(UTC),
                     entity.interval_seconds == self.ONE_SHOT,
                 )
             )
-            session.commit()
+            await session.commit()
 
-    def invoke(self, agent_id: str, prompt: str, at: datetime, interval_seconds: int) -> Dispatch:
+    async def invoke(
+        self, agent_id: str, prompt: str, at: datetime, interval_seconds: int
+    ) -> Dispatch:
         """指定時刻の予定を登録する。interval_seconds は単発の -1 または正の秒数を受け付ける."""
         if interval_seconds != self.ONE_SHOT and interval_seconds <= 0:
             raise ValueError("interval_seconds must be -1 or a positive integer")
 
         dispatch_id = str(uuid.uuid7())
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             session.add(
                 self._entity(
                     dispatch_id=dispatch_id,
@@ -131,17 +134,17 @@ class DispatcherService:
                     run_at=at,
                 )
             )
-            session.commit()
+            await session.commit()
         return Dispatch(dispatch_id, agent_id, prompt, interval_seconds, at)
 
-    def cancel_dispatch(self, agent_id: str, dispatch_id: str) -> bool:
+    async def cancel_dispatch(self, agent_id: str, dispatch_id: str) -> bool:
         """dispatch_id を指定して予定を解除する.
 
         存在しない dispatch_id を指定した場合は何もせず False を返す。
         """
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             deleted = (
-                session.scalars(
+                await session.scalars(
                     delete(self._entity)
                     .where(
                         self._entity.dispatch_id == dispatch_id, self._entity.agent_id == agent_id
@@ -150,31 +153,31 @@ class DispatcherService:
                 )
             ).all()
             found = len(deleted) > 0
-            session.commit()
+            await session.commit()
             return found
 
-    def get_dispatch(self, agent_id: str, dispatch_id: str) -> Dispatch | None:
+    async def get_dispatch(self, agent_id: str, dispatch_id: str) -> Dispatch | None:
         """dispatch_id を指定して予定1件を取得する.
 
         存在しない dispatch_id を指定した場合は None を返す。
         """
-        with Session(self._engine) as session:
-            row = session.scalar(
+        async with AsyncSession(self._engine) as session:
+            row = await session.scalar(
                 select(self._entity).where(
                     self._entity.dispatch_id == dispatch_id, self._entity.agent_id == agent_id
                 )
             )
             return self._to_dispatch(row) if row is not None else None
 
-    def list_dispatch(self, agent_id: str) -> list[Dispatch]:
+    async def list_dispatch(self, agent_id: str) -> list[Dispatch]:
         """現在登録されている予定の一覧を返す."""
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             rows = (
-                session.scalars(select(self._entity).where(self._entity.agent_id == agent_id))
+                await session.scalars(select(self._entity).where(self._entity.agent_id == agent_id))
             ).all()
             return [self._to_dispatch(row) for row in rows]
 
-    def pop_dispatch(self, now: datetime, agent_ids: list[str]) -> list[Dispatch]:
+    async def pop_dispatch(self, now: datetime, agent_ids: list[str]) -> list[Dispatch]:
         """発火条件を満たす予定を取得し、後始末（単発削除・繰り返し次回時刻更新）まで行う.
 
         戻り値の Dispatch.run_at は単発・繰り返しいずれも「今回発火した時刻」を表す。
@@ -189,9 +192,9 @@ class DispatcherService:
         advanced_seconds = steps * entity.interval_seconds + entity.interval_seconds
         new_run_at = entity.run_at + advanced_seconds * one_second
 
-        with Session(self._engine) as session:
+        async with AsyncSession(self._engine) as session:
             deleted = (
-                session.scalars(
+                await session.scalars(
                     delete(entity)
                     .where(due_condition, agent_condition, entity.interval_seconds == self.ONE_SHOT)
                     .returning(entity)
@@ -199,7 +202,7 @@ class DispatcherService:
             ).all()
 
             fired = (
-                session.scalars(
+                await session.scalars(
                     select(entity).where(
                         due_condition, agent_condition, entity.interval_seconds != self.ONE_SHOT
                     )
@@ -207,12 +210,12 @@ class DispatcherService:
             ).all()
             due = [self._to_dispatch(row) for row in (*deleted, *fired)]
 
-            session.execute(
+            await session.execute(
                 update(entity)
                 .where(due_condition, agent_condition, entity.interval_seconds != self.ONE_SHOT)
                 .values(run_at=new_run_at)
             )
-            session.commit()
+            await session.commit()
             return due
 
     @staticmethod
@@ -255,7 +258,9 @@ class DispatcherChannel(ActiveEmitter):
     async def _loop(self) -> None:
         while True:
             try:
-                for dispatch in self._service.pop_dispatch(datetime.now(UTC), self._agent_ids):
+                for dispatch in await self._service.pop_dispatch(
+                    datetime.now(UTC), self._agent_ids
+                ):
                     try:
                         prompt = format_channel_input(
                             channel="dispatcher",

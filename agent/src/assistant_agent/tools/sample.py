@@ -24,14 +24,14 @@ class SampleSearchInput(BaseModel):
 
 
 @tool(args_schema=SampleSearchInput, response_format="content_and_artifact")
-def sample_search(
+async def sample_search(
     search_query: str,
     runtime: ToolRuntime[SampleContext],
 ) -> tuple[str, Sequence[Document] | None]:
     """Perform vector search on Wikipedia pages saved in Local DB."""
     retriever = runtime.context["sample_retriever"]
     try:
-        results = retriever.search_chunks(search_query, top_k=10, filters=None)
+        results = await retriever.search_chunks(search_query, top_k=10, filters=None)
         return fmt.format_doc_list(results), results
     except Exception as ex:
         logger = logging.getLogger(__name__)

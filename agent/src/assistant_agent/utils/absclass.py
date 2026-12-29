@@ -6,21 +6,21 @@ from typing import Any, Required, TypedDict
 from langchain_core.embeddings import Embeddings
 from langchain_core.messages import BaseMessage
 from langchain_core.vectorstores import VectorStore
-from sqlalchemy import Engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from assistant_agent.utils.context import InvocationContext
 
 
 class StoreConnector(abc.ABC):
-    """検索・取り込み用の同期エンジンとベクトルストアを提供する."""
+    """検索・取り込み用の非同期エンジンとベクトルストアを提供する."""
 
     @abc.abstractmethod
-    def get_engine(self) -> Engine:
-        """同期 SQLAlchemy エンジンを返す."""
+    def get_engine(self) -> AsyncEngine:
+        """非同期 SQLAlchemy エンジンを返す."""
         raise NotImplementedError
 
     @abc.abstractmethod
-    def get_vector_store(self, entity: type, embedding: Embeddings) -> VectorStore:
+    async def get_vector_store(self, entity: type, embedding: Embeddings) -> VectorStore:
         """指定したテーブルを使うベクトルストアを返す."""
         raise NotImplementedError
 
@@ -29,7 +29,7 @@ class HistoryStore(abc.ABC):
     """エージェントごとの会話履歴を永続化する."""
 
     @abc.abstractmethod
-    def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
+    async def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
         """最新の要約と、要約範囲より後のメッセージを返す.
 
         Returns:
@@ -38,12 +38,12 @@ class HistoryStore(abc.ABC):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
+    async def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
         """メッセージを順に追記し、保存した行を追記した順に返す."""
         raise NotImplementedError
 
     @abc.abstractmethod
-    def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
+    async def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
         """指定された行までを対象とする要約を保存する."""
         raise NotImplementedError
 

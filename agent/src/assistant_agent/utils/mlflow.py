@@ -8,11 +8,10 @@ from langchain_core.messages import (
     convert_to_messages,
 )
 from langgraph.graph.state import CompiledStateGraph
-from mlflow.pyfunc.model import ChatAgent, ResponsesAgent
+from mlflow.pyfunc.model import ResponsesAgent
 from mlflow.types.agent import (
     ChatAgentMessage,
     ChatAgentResponse,
-    ChatContext,
 )
 from mlflow.types.responses import (
     ResponsesAgentRequest,
@@ -106,22 +105,17 @@ class LangGraphResponsesAgent(ResponsesAgent):
                 raise ValueError(f"Unknown mode: {mode}")
 
 
-class ChatAgentAdapter(ChatAgent):
+class ChatAgentAdapter:
     """Agent の最終応答を MLflow の ChatAgentResponse に変換する."""
 
     def __init__(self, agent: Agent) -> None:
         """応答の生成に使う Agent を保持する."""
         self._agent = agent
 
-    def predict(
-        self,
-        messages: list[ChatAgentMessage],
-        context: ChatContext | None = None,
-        custom_inputs: dict[str, Any] | None = None,
-    ) -> ChatAgentResponse:
+    async def predict(self, messages: list[ChatAgentMessage]) -> ChatAgentResponse:
         """入力を変換し、最終応答の本文だけを返す."""
-        inputs = convert_to_messages(self._convert_messages_to_dict(messages))
-        response = self._agent.invoke(inputs)[-1]
+        inputs = convert_to_messages([m.model_dump(exclude_none=True) for m in messages])
+        response = (await self._agent.ainvoke(inputs))[-1]
 
         return ChatAgentResponse(
             messages=[

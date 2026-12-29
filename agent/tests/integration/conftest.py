@@ -1,6 +1,6 @@
 import os
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -40,9 +40,9 @@ def test_id() -> str:
 
 
 @pytest.fixture()
-def create_test_table(
+async def create_test_table(
     pg_conn: PostgresStoreConnector, test_id: str
-) -> Iterator[Callable[[str, type, str], type]]:
+) -> AsyncIterator[Callable[[str, type, str], Awaitable[type]]]:
     """テスト専用のテーブルを持つ Entity を作る関数を返し、作ったテーブルをテスト終了時に削除する.
 
     関数の引数は、スキーマ名、列定義のクラス、テーブル名の接尾辞の順とする。テーブル名は
@@ -51,42 +51,46 @@ def create_test_table(
     engine = pg_conn.get_engine()
     created: list[MetaData] = []
 
-    def create(schema: str, fields: type, suffix: str) -> type:
+    async def create(schema: str, fields: type, suffix: str) -> type:
         class _TestBase(DeclarativeBase):
             metadata = MetaData(schema)
 
         class _TestEntity(_TestBase, fields):
             __tablename__ = f"{test_id}_{suffix}"
 
-        _TestBase.metadata.create_all(engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(_TestBase.metadata.create_all)
         created.append(_TestBase.metadata)
         return _TestEntity
 
     yield create
     for metadata in reversed(created):
-        metadata.drop_all(engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.drop_all)
 
 
 @pytest.fixture()
-def pg_entity_chk(
-    pg_conn: PostgresStoreConnector, create_test_table: Callable[[str, type, str], type]
+async def pg_entity_chk(
+    pg_conn: PostgresStoreConnector, create_test_table: Callable[[str, type, str], Awaitable[type]]
 ) -> type:
     """テスト専用のテーブルを持つチャンク Entity を返す（pgvector 拡張を有効にする）."""
-    with pg_conn.get_engine().begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    return create_test_table("app", ChunkFields, "vectors")
+    async with pg_conn.get_engine().begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    return await create_test_table("app", ChunkFields, "vectors")
 
 
 @pytest.fixture()
-def pg_entity_dispatch(create_test_table: Callable[[str, type, str], type]) -> type:
+async def pg_entity_dispatch(
+    create_test_table: Callable[[str, type, str], Awaitable[type]],
+) -> type:
     """テスト専用のテーブルを持つ Dispatch Entity を返す."""
-    return create_test_table("app", base.DispatchFields, "dispatches")
+    return await create_test_table("app", base.DispatchFields, "dispatches")
 
 
 @pytest.fixture()
-def pg_entity_history(create_test_table: Callable[[str, type, str], type]) -> type:
+async def pg_entity_history(create_test_table: Callable[[str, type, str], Awaitable[type]]) -> type:
     """テスト専用のテーブルを持つ会話履歴 Entity を返す."""
-    return create_test_table("app", base.HistoryFields, "histories")
+    return await create_test_table("app", base.HistoryFields, "histories")
 
 
 @pytest.fixture()
@@ -111,13 +115,13 @@ def llm() -> BaseChatModel:
 
 
 @pytest.fixture()
-def pg_entity_obs(create_test_table: Callable[[str, type, str], type]) -> type:
+async def pg_entity_obs(create_test_table: Callable[[str, type, str], Awaitable[type]]) -> type:
     """テスト専用のテーブルを持つ Vault Entity を返す."""
-    return create_test_table("assets", postgres.ObsidianFields, "raw")
+    return await create_test_table("assets", postgres.ObsidianFields, "raw")
 
 
 @pytest.fixture()
-def pg_retriever_obs(
+async def pg_retriever_obs(
     pg_conn: PostgresStoreConnector, pg_entity_obs: type, pg_entity_chk: type
 ) -> ObsidianRetriever:
     """実際の PostgreSQL に接続した ObsidianRetriever.
@@ -138,5 +142,5 @@ def pg_retriever_obs(
             api_key=SecretStr(api_key),
         ),
     )
-    retriever.initialize()
+    await retriever.initialize()
     return retriever

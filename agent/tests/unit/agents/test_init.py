@@ -50,7 +50,7 @@ async def test_get_agent_01(
     # 観点1
     assert reply.text == "こんにちは。"
     # 観点2
-    _, records = history_store.load(module_name)
+    _, records = await history_store.load(module_name)
     assert [row.message for row in records] == [message, reply]
 
 
@@ -83,10 +83,10 @@ async def test_get_agent_03(
 
     # 結果検証
     # 観点1
-    _, records = history_store.load("custom-id")
+    _, records = await history_store.load("custom-id")
     assert len(records) == 2
     # 観点2
-    assert history_store.load("sample") == (None, [])
+    assert await history_store.load("sample") == (None, [])
 
 
 def test_build_llm_01(mocker: MockerFixture) -> None:

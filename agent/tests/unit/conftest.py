@@ -15,7 +15,7 @@ class InMemoryHistoryStore(HistoryStore):
         self._records: dict[str, list[HistoryRecord]] = {}
         self._summaries: dict[str, tuple[BaseMessage, str]] = {}
 
-    def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
+    async def load(self, agent_id: str) -> tuple[BaseMessage | None, list[HistoryRecord]]:
         """最新の要約と、要約範囲より後のメッセージを返す."""
         records = self._records.get(agent_id, [])
         if agent_id not in self._summaries:
@@ -24,13 +24,13 @@ class InMemoryHistoryStore(HistoryStore):
         summary, covered_until = self._summaries[agent_id]
         return summary, [row for row in records if row.history_id > covered_until]
 
-    def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
+    async def append(self, agent_id: str, messages: Sequence[BaseMessage]) -> list[HistoryRecord]:
         """メッセージを順に追記し、保存した行を返す."""
         appended = [HistoryRecord(str(uuid.uuid7()), message) for message in messages]
         self._records.setdefault(agent_id, []).extend(appended)
         return appended
 
-    def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
+    async def add_summary(self, agent_id: str, summary: BaseMessage, covered_until: str) -> None:
         """指定された行までを対象とする要約を保存する."""
         self._summaries[agent_id] = (summary, covered_until)
 

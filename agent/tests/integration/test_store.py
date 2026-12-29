@@ -6,10 +6,10 @@ from assistant_agent.store import PostgresStoreConnector
 
 class TestPostgresStoreConnector:
     @pytest.mark.integration
-    def test_get_engine_01(self, pg_conn: PostgresStoreConnector) -> None:
-        """get_engine が Engine（同期）を返すこと.
+    async def test_get_engine_01(self, pg_conn: PostgresStoreConnector) -> None:
+        """get_engine が AsyncEngine を返すこと.
 
-        観点1: Engine インスタンスが返ること
+        観点1: AsyncEngine インスタンスが返ること
         観点2: 同一インスタンスが返ること（キャッシュ）
         観点3: SELECT 1 で PostgreSQL と通信できること
         """
@@ -22,6 +22,6 @@ class TestPostgresStoreConnector:
         # 観点2
         assert pg_conn.get_engine() is engine
         # 観点3
-        with engine.connect() as conn:
-            result = conn.execute(text("SELECT 1")).scalar()
+        async with engine.connect() as conn:
+            result = (await conn.execute(text("SELECT 1"))).scalar()
         assert result == 1
